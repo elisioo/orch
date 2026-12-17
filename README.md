@@ -150,5 +150,3 @@ Each run writes its prompts, replies, diff and result to `.orch/runs/<time>/` in
 ```powershell
 npm test
 ```
-#   o r c h  
- 
