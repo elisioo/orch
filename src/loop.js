@@ -1,0 +1,123 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { diff, snapshot } from './git.js';
+import { runShell } from './proc.js';
+import { describeChange, formatIssues, parseVerdict } from './prompts.js';
+import { log } from './util.js';
+
+async function runChecks(root, checks, timeoutMs) {
+  const failures = [];
+  for (const cmd of checks) {
+    const res = await runShell(cmd, { cwd: root, timeoutMs });
+    const ok = res.code === 0;
+    log(`   ${ok ? 'pass' : 'FAIL'}  ${cmd}`);
+    if (!ok) {
+      const output = `${res.stdout}\n${res.stderr}`.trim();
+      failures.push(`Command: ${cmd}\nExit code: ${res.timedOut ? 'timed out' : res.code}\nOutput (last part):\n${output.slice(-4000)}`);
+    }
+  }
+  return failures;
+}
+
+// One writer, free checks, one different reader; problems go back to the writer.
+// prompts: { first(), fix(issuesText, source, resumed), verify(changeDescription) }
+export async function runLoop({ root, cfg, session, base, writer, reader, tag, verbs, prompts }) {
+  let writerSession = null;
+  let issuesText = null;
+  let source = null;
+  let outcome = { passed: false, reason: 'ran out of rounds' };
+
+  for (let round = 1; round <= cfg.maxRounds; round++) {
+    log(`\n${tag} round ${round}: ${writer} ${round === 1 ? verbs.first : 'fixes'}`);
+    const prompt = round === 1 ? prompts.first() : prompts.fix(issuesText, source, Boolean(writerSession));
+    let written = await session.call(writer, { tag: `${tag}${round}-write`, prompt, cwd: root, write: true, sessionId: writerSession });
+    if (written.error && writerSession) {
+      log(`   could not resume the session (${written.error}); starting fresh`);
+      written = await session.call(writer, { tag: `${tag}${round}-write-retry`, prompt: prompts.fix(issuesText, source, false), cwd: root, write: true });
+    }
+    if (written.error) return { passed: false, reason: `${writer} failed: ${written.error}` };
+    writerSession = written.sessionId;
+
+    const writtenTree = await snapshot(root);
+    const change = await diff(root, base, writtenTree);
+    if (!change.files.length) return { passed: false, reason: `${writer} changed no files. Its reply:\n${written.text.trim()}` };
+    log(`   ${change.files.length} file(s) changed in total`);
+
+    if (cfg.checks.length) {
+      log('   checks:');
+      const failures = await runChecks(root, cfg.checks, cfg.timeoutMs);
+      if (failures.length) {
+        issuesText = failures.join('\n\n');
+        source = 'checks';
+        outcome = { passed: false, reason: `checks still failing after round ${round}:\n${issuesText}` };
+        continue;
+      }
+    }
+
+    log(`   ${reader} ${verbs.read}`);
+    const patchFile = path.join(session.runDir, `${tag}${round}.diff`);
+    fs.writeFileSync(patchFile, change.patch);
+    const read = await session.call(reader, {
+      tag: `${tag}${round}-read`,
+      prompt: prompts.verify(describeChange(change, patchFile, cfg.inlineDiffChars)),
+      cwd: root,
+    });
+    if (read.error) return { passed: false, reason: `${reader} failed: ${read.error}` };
+    if ((await snapshot(root)) !== writtenTree) {
+      return { passed: false, reason: `${reader} edited files, which a reviewing agent must not do. Check "git diff" before trusting this change.` };
+    }
+    const verdict = parseVerdict(read.text);
+    if (!verdict) return { passed: false, reason: `${reader} gave no readable verdict. Its reply:\n${read.text.trim()}` };
+
+    if (!verdict.blockers.length) {
+      return {
+        passed: true,
+        round,
+        summary: written.text.trim(),
+        stat: change.stat,
+        files: change.files,
+        minor: verdict.issues.filter((i) => !verdict.blockers.includes(i)),
+      };
+    }
+    log(`   ${verdict.blockers.length} blocking issue(s) found`);
+    issuesText = formatIssues(verdict.blockers);
+    source = 'reader';
+    outcome = { passed: false, reason: `blocking issues remain after round ${round}:\n${issuesText}` };
+  }
+  return outcome;
+}
+
+export function finish({ root, session, stages, preface = [] }) {
+  const out = [...preface];
+  const failed = stages.find((s) => !s.outcome.passed);
+  for (const s of stages) {
+    const o = s.outcome;
+    if (!o.passed) {
+      out.push(`${s.name}: NOT PASSED: ${o.reason}`, '');
+      continue;
+    }
+    out.push(`${s.name}: PASSED in ${o.round} round(s). Checks green and ${s.reader} approved.`, '', `${s.writer}'s summary:\n${o.summary}`);
+    if (o.minor.length) out.push('', `Non-blocking notes from ${s.reader}:\n${formatIssues(o.minor)}`);
+    out.push('');
+  }
+  const last = stages.filter((s) => s.outcome.passed).pop();
+  if (last) out.push(last.outcome.stat, '');
+  if (stages.length) {
+    out.push(
+      failed
+        ? 'The agents\' changes are still in your working tree. Use "git diff" to see them.'
+        : 'Nothing is committed. Look over "git diff", then commit.',
+      '',
+    );
+  }
+  out.push(
+    'Usage:',
+    session.usageTable(),
+    '',
+    `Full prompts and replies: ${path.relative(root, session.runDir)}`,
+  );
+  const report = out.join('\n');
+  fs.writeFileSync(path.join(session.runDir, 'result.txt'), report);
+  console.log(`\n${report}`);
+  return failed ? 1 : 0;
+}

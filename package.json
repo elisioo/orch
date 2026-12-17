@@ -1,0 +1,16 @@
+{
+  "name": "orch",
+  "version": "0.1.0",
+  "description": "Build-verify loop orchestrator for Codex, Antigravity and Claude coding agents",
+  "type": "module",
+  "bin": {
+    "orch": "bin/orch.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}

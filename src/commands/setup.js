@@ -1,0 +1,102 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { ADAPTERS, installed } from '../adapters.js';
+import { CONFIG_FILE, detectChecks, loadConfig } from '../config.js';
+import { looksLikeFrontend } from '../design.js';
+import { ignoreOrchDir, repoRoot } from '../git.js';
+
+const AGENTS_MD = `# Agent rules
+
+Every coding agent working in this repository reads this file.
+
+## How to work here
+- Fix root causes. Do not patch around a problem, and do not leave a comment explaining why a shortcut was acceptable.
+- Copy the patterns already in this codebase. If a pattern looks wrong, say so instead of spreading it.
+- Behaviour changes come with a test that would fail without the change.
+- Never weaken or delete a test, lint rule, or type to get a green run.
+
+## Commands
+<!-- List the exact commands: install, test, lint, typecheck, run. -->
+
+## Corrections become checks
+When an agent gets something wrong here, prefer adding a lint rule, a type, or a test over adding a line to this file.
+A check is enforced every time; a sentence in this file is only read.
+`;
+
+const DESIGN_MD = `# Design rules for this project
+
+The designer agent and the design critic both read this file. Anything here wins over the orchestrator's general design guide.
+
+## Brand
+<!-- Product name, who uses it, the feeling it should give (calm, playful, dense and professional...). -->
+
+## Look
+<!-- Fonts. Accent colour. Corner radius. Light, dark, or both. Sites whose look you want to be close to. -->
+
+## Components
+<!-- Base library (shadcn/ui by default). Any extra libraries that are allowed, with their links. Any paid licences the project holds. -->
+
+## Never
+<!-- Things you do not want: e.g. gradients, glass effects, sound, animation on page load. -->
+`;
+
+export async function init() {
+  const root = await repoRoot(process.cwd());
+  await ignoreOrchDir(root);
+  const wrote = [];
+  const frontend = looksLikeFrontend(root);
+
+  const cfgFile = path.join(root, CONFIG_FILE);
+  if (!fs.existsSync(cfgFile)) {
+    const cfg = loadConfig(root);
+    const content = {
+      builder: cfg.builder,
+      verifier: cfg.verifier,
+      checks: detectChecks(root),
+      designer: cfg.designer,
+      critic: cfg.critic,
+      design: frontend,
+      maxRounds: 3,
+      reviewers: frontend ? ['correctness', 'security', 'design'] : ['correctness', 'security', 'simplicity'],
+      models: {},
+    };
+    fs.writeFileSync(cfgFile, `${JSON.stringify(content, null, 2)}\n`);
+    wrote.push(`${CONFIG_FILE} (checks found: ${content.checks.length ? content.checks.join(', ') : 'none, add yours'})`);
+  }
+
+  const agentsFile = path.join(root, 'AGENTS.md');
+  if (!fs.existsSync(agentsFile)) {
+    fs.writeFileSync(agentsFile, AGENTS_MD);
+    wrote.push('AGENTS.md');
+  }
+  const claudeFile = path.join(root, 'CLAUDE.md');
+  if (!fs.existsSync(claudeFile)) {
+    fs.writeFileSync(claudeFile, '@AGENTS.md\n');
+    wrote.push('CLAUDE.md (points Claude at AGENTS.md)');
+  }
+
+  const designFile = path.join(root, 'DESIGN.md');
+  if (frontend && !fs.existsSync(designFile)) {
+    fs.writeFileSync(designFile, DESIGN_MD);
+    wrote.push('DESIGN.md (fill in your brand and look; the designer agent follows it)');
+  }
+
+  console.log(wrote.length ?`Created:\n${wrote.map((w) => `  ${w}`).join('\n')}` : 'Already set up; nothing changed.');
+  return 0;
+}
+
+export async function doctor() {
+  const have = installed();
+  for (const name of Object.keys(ADAPTERS)) console.log(`${name.padEnd(8)} ${have.includes(name) ? 'installed' : 'not found'}`);
+  try {
+    const root = await repoRoot(process.cwd());
+    const cfg = loadConfig(root);
+    console.log(`\nIn this repository:\n  builder   ${cfg.builder}\n  verifier  ${cfg.verifier}${cfg.sameModel ? '  (same agent as builder)' : ''}`);
+    console.log(`  designer  ${cfg.designer}\n  critic    ${cfg.critic}\n  style     ${cfg.style || 'not chosen: you will be asked (set one with "orch style")'}\n  design pass after build: ${cfg.design ? 'on, when interface files change' : 'off (use --design, or set "design": true)'}`);
+    console.log(`  checks    ${cfg.checks.length ? cfg.checks.join(' | ') : 'none configured'}`);
+    console.log(`  reviewers ${cfg.reviewers.map((r) => `${r.lens}:${r.agent}`).join('  ')}`);
+  } catch (e) {
+    console.log(`\n${e.message}`);
+  }
+  return 0;
+}
