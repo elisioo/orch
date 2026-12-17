@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { Session } from '../adapters.js';
 import { loadConfig } from '../config.js';
+import { contextPack } from '../context.js';
 import { isUiFile, loadGuide } from '../design.js';
 import { diff, ignoreOrchDir, isDirty, repoRoot, snapshot } from '../git.js';
 import { clean, describe, ensureIgnored, scan } from '../guard.js';
@@ -15,12 +16,26 @@ async function setup(flags, designing) {
   // Ask before any agent starts, so the question never arrives minutes into a run.
   if (designing || cfg.design) cfg.style = await resolveStyle(cfg);
   await ignoreOrchDir(root);
-  const session = new Session({ runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models });
+  const session = new Session({ runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort });
   if (!cfg.checks.length) log('note: no checks configured. Add test and lint commands to orch.config.json; they catch problems for free.');
+  const dirty = await isDirty(root);
   const ignored = await ensureIgnored(root);
-  if (ignored.length) log(`guard: added sensitive-file patterns to .gitignore: ${ignored.join('  ')}`);
-  if (await isDirty(root)) log('note: you have uncommitted changes. Only what the agents change from here is reviewed.');
+  if (ignored.length) log(`guard: added ${ignored.length} sensitive-file patterns to .gitignore`);
+  if (dirty) log('note: you have uncommitted changes. Only what the agents change from here is reviewed.');
   return { root, cfg, session, base: await snapshot(root) };
+}
+
+const RISKY = /auth|login|session|passw|token|secret|payment|billing|stripe|checkout|webhook|secur|crypt|permission|role|admin|migrat|\.sql$|middleware|polic|upload|\.env/i;
+const TEST_FILE = /\.(test|spec)\.|__tests__|(^|\/)tests?\//;
+
+// An agent review is worth its tokens when checks cannot vouch for the change. Otherwise green checks are the verdict.
+export function skipVerifyReason(cfg, change) {
+  if (cfg.verify === 'always' || !cfg.checks.length) return null;
+  const lines = change.patch.split('\n').filter((l) => /^[+-](?![+-])/.test(l)).length;
+  if (lines > cfg.verifyOverLines) return null;
+  if (change.files.some((f) => RISKY.test(f))) return null;
+  if (!change.files.some((f) => TEST_FILE.test(f))) return null;
+  return `${lines} changed lines, covered by tests, no sensitive paths`;
 }
 
 // Free check on whatever the agents touched: no secret or sensitive file may ride along.
@@ -55,7 +70,9 @@ export async function build(task, flags) {
   if (!task.trim()) throw new Error('Give the task in quotes: orch build "add a password reset endpoint"');
   const ctx = await setup(flags);
   const { cfg } = ctx;
-  log(`builder: ${cfg.builder}   verifier: ${cfg.verifier}   checks: ${cfg.checks.length}   max rounds: ${cfg.maxRounds}`);
+  log(`builder: ${cfg.builder}   verifier: ${cfg.verifier} (${cfg.verify === 'always' ? 'always' : 'only when the change is large, risky or untested'})   checks: ${cfg.checks.length}   max rounds: ${cfg.maxRounds}`);
+  const pack = cfg.context ? await contextPack(ctx.root, task, { explicit: cfg.files, budget: cfg.contextChars }) : { text: '', files: [] };
+  if (pack.files.length) log(`context: handed the builder ${pack.files.length} file(s) up front: ${pack.files.join('  ')}`);
   if (cfg.builder === cfg.verifier) log('note: builder and verifier are the same agent. A different one catches more.');
 
   const outcome = await runLoop({
@@ -64,8 +81,9 @@ export async function build(task, flags) {
     reader: cfg.verifier,
     tag: 'build',
     verbs: { first: 'builds', read: 'verifies' },
+    skipRead: (change) => skipVerifyReason(cfg, change),
     prompts: {
-      first: () => buildPrompt(task, cfg.checks),
+      first: () => buildPrompt(task, cfg.checks, pack.text),
       fix: (issues, source, resumed) => fixPrompt(task, issues, source, resumed),
       verify: (change) => verifyPrompt(task, change, cfg.checks),
     },

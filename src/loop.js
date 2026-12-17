@@ -21,10 +21,12 @@ async function runChecks(root, checks, timeoutMs) {
 
 // One writer, free checks, one different reader; problems go back to the writer.
 // prompts: { first(), fix(issuesText, source, resumed), verify(changeDescription) }
-export async function runLoop({ root, cfg, session, base, writer, reader, tag, verbs, prompts }) {
+// skipRead(change) may return a reason to accept green checks without paying for an agent review.
+export async function runLoop({ root, cfg, session, base, writer, reader, tag, verbs, prompts, skipRead = null }) {
   let writerSession = null;
   let issuesText = null;
   let source = null;
+  const summaries = [];
   let outcome = { passed: false, reason: 'ran out of rounds' };
 
   for (let round = 1; round <= cfg.maxRounds; round++) {
@@ -37,6 +39,7 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
     }
     if (written.error) return { passed: false, reason: `${writer} failed: ${written.error}` };
     writerSession = written.sessionId;
+    summaries.push(cfg.maxRounds > 1 && round > 1 ? `Round ${round} fixes:\n${written.text.trim()}` : written.text.trim());
 
     const writtenTree = await snapshot(root);
     const change = await diff(root, base, writtenTree);
@@ -52,6 +55,12 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
         outcome = { passed: false, reason: `checks still failing after round ${round}:\n${issuesText}` };
         continue;
       }
+    }
+
+    const skipped = skipRead ? skipRead(change) : null;
+    if (skipped) {
+      log(`   agent review skipped: ${skipped}`);
+      return { passed: true, round, summary: summaries.join('\n\n'), stat: change.stat, files: change.files, minor: [], skipped };
     }
 
     log(`   ${reader} ${verbs.read}`);
@@ -73,7 +82,7 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
       return {
         passed: true,
         round,
-        summary: written.text.trim(),
+        summary: summaries.join('\n\n'),
         stat: change.stat,
         files: change.files,
         minor: verdict.issues.filter((i) => !verdict.blockers.includes(i)),
@@ -96,7 +105,8 @@ export function finish({ root, session, stages, preface = [] }) {
       out.push(`${s.name}: NOT PASSED: ${o.reason}`, '');
       continue;
     }
-    out.push(`${s.name}: PASSED in ${o.round} round(s). Checks green and ${s.reader} approved.`, '', `${s.writer}'s summary:\n${o.summary}`);
+    const how = o.skipped ? `Checks green. Agent review skipped to save tokens (${o.skipped}); add --verify to force one.` : `Checks green and ${s.reader} approved.`;
+    out.push(`${s.name}: PASSED in ${o.round} round(s). ${how}`, '', `${s.writer}'s summary:\n${o.summary}`);
     if (o.minor.length) out.push('', `Non-blocking notes from ${s.reader}:\n${formatIssues(o.minor)}`);
     out.push('');
   }

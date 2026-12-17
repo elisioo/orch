@@ -9,7 +9,14 @@ function quote(task) {
   return `The user's request, verbatim:\n<<<\n${task}\n>>>`;
 }
 
-export function buildPrompt(task, checks) {
+// The orchestrator runs the checks for free, so an agent that runs them too pays for the same answer twice.
+function checkRule(checks) {
+  return checks.length
+    ? `- Do NOT run tests, linters, builds or any other command to check your work. The orchestrator runs these the moment you finish and sends you any failure:\n${checks.map((c) => `    ${c}`).join('\n')}\n- Work in as few steps as you can: do not explore beyond the files you need.`
+    : '- No automated checks are configured, so be your own first reviewer.';
+}
+
+export function buildPrompt(task, checks, context = '') {
   return `You are the builder in a build-then-verify loop. Automated checks run when you finish, then a different agent reviews your change with fresh eyes.
 
 ${quote(task)}
@@ -19,8 +26,8 @@ Rules:
 - Fix root causes. Do not add workarounds, and do not write comments that justify a shortcut.
 - Add or update tests when behaviour changes.
 - Do not commit, push, or switch branches.
-${checks.length ? `- These commands run afterwards and must pass:\n${checks.map((c) => `    ${c}`).join('\n')}` : '- No automated checks are configured, so be your own first reviewer.'}
-
+${checkRule(checks)}
+${context ? `\n${context}\n` : ''}
 When you are done, reply with a short summary: what you changed, and anything you could not do.`;
 }
 
@@ -35,6 +42,7 @@ ${source === 'checks' ? 'Automated checks failed:' : 'The reviewing agent found 
 ${issuesText}
 
 Fix each one at its root cause in this repository. Do not weaken or delete a check or test to make it pass. Do not commit.
+Do not run the checks yourself; the orchestrator runs them again when you finish.
 Reply with a short summary of what you changed.`;
 }
 
@@ -47,7 +55,7 @@ ${change}
 
 ${checks.length ? `These commands were already run on this change and passed, so do not run them again: ${checks.join(' ; ')}` : 'No automated checks exist for this repository, so read with extra care.'}
 
-Check, by reading the changed files in this repository and whatever they touch:
+The diff above is the whole change. Open other files only where you must to judge it. Check:
 - Does the change do what the request asks, completely?
 - Is there a bug, a broken edge case, or an unsafe operation?
 - Do the tests really exercise the new behaviour, or only pass trivially?
@@ -80,7 +88,7 @@ Rules:
 - Follow AGENTS.md if the repository has one.
 - Keep existing behaviour and tests intact.
 - Do not commit, push, or switch branches.
-${checks.length ? `- These commands run afterwards and must pass:\n${checks.map((c) => `    ${c}`).join('\n')}` : ''}
+${checks.length ? checkRule(checks) : ''}
 
 When you are done, reply with: the design decisions you made and why, and a list of every component or package you installed and where it came from (or "installed nothing").`;
 }
@@ -168,7 +176,7 @@ Rules:
 - Move any secret out of the code into an environment variable, add its name with an empty value to .env.example, and never write a real secret value anywhere.
 - Do not change behaviour beyond what the fix needs. Add a test that would fail if the hole were reopened, where a test is possible.
 - Do not weaken a check or test. Do not commit, push, or switch branches.
-${checks.length ? `- These commands run afterwards and must pass:\n${checks.map((c) => `    ${c}`).join('\n')}` : ''}
+${checks.length ? checkRule(checks) : ''}
 
 Reply with: what you did for each finding by number, and anything the owner must do by hand (rotate a key, set an environment variable, run a migration).`;
 }

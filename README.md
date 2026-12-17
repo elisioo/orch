@@ -31,11 +31,12 @@ Creates `orch.config.json` (it picks up `typecheck`, `lint` and `test` scripts f
 orch build "add a password reset endpoint with rate limiting"
 ```
 
-1. The builder agent gets your words verbatim and makes the change.
-2. Your checks run. If one fails, the output goes straight back to the builder. No reviewer tokens are spent.
-3. When checks are green, the verifier agent reads the diff with fresh context and returns a verdict.
-4. Blocking issues go back to the builder (same session, so it keeps its context). Minor notes are shown to you at the end and do not cause another round.
-5. It stops when the change passes or after `maxRounds` (default 3). Nothing is ever committed.
+1. The orchestrator finds the files your request most likely touches and reads them itself, for free, then hands them to the builder with your words verbatim.
+2. The builder makes the change. It is told not to run the checks, because step 3 does that for nothing.
+3. Your checks run. If one fails, the output goes straight back to the builder. No reviewer tokens are spent.
+4. The verifier agent reviews the diff **only when checks cannot vouch for the change**: it is over 120 changed lines, touches a sensitive path (auth, payments, migrations, uploads...), came with no test, or you have no checks. `--verify` forces a review; `"verify": "always"` makes that permanent.
+5. Blocking issues go back to the builder (same session, so it keeps its context). Minor notes are shown to you at the end and do not cause another round.
+6. It stops when the change passes or after `maxRounds` (default 3). Nothing is ever committed.
 
 ```powershell
 orch build --design "add a billing page that lists invoices"
@@ -112,6 +113,24 @@ A team of reviewers, one area each (correctness, security, simplicity), run in p
 
 Exit code is `0` for passed, `1` for not passed, `2` for a usage or setup error, so it can be chained or used in a hook.
 
+## Token use
+
+An agent re-sends its whole conversation on every step it takes, so cost follows the number of steps, not the size of the change. The orchestrator saves tokens by doing the free steps itself. Measured on one small task (add discount codes to a cart function, 2 files, tests passing each time), Codex as builder:
+
+| How | Tokens |
+|---|---|
+| Codex on its own, default prompt | about 126,000 |
+| The same with reasoning effort set to low | about 126,000 |
+| Told not to run the tests itself | about 82,000 |
+| Also handed the two relevant files up front | about 41,000 |
+| Agent review on top (Antigravity) | add about 26,000 |
+
+So `orch build` on this task went from about 152,000 tokens (build plus review) to about 42,000. This is one task on one small repository; expect the ratio to vary, and less benefit when the orchestrator guesses the wrong files. Use `--files` to name them when you know.
+
+What does not save tokens, from the same measurements: a lower effort setting, or a cheaper model. Those can lower the price per token, not the count.
+
+Design (`--design`) and `orch secure` are extra agent loops and always add cost. Use them on purpose.
+
 ## orch.config.json
 
 ```json
@@ -126,7 +145,9 @@ Exit code is `0` for passed, `1` for not passed, `2` for a usage or setup error,
 ```
 
 - `checks`: any shell commands. These are the cheapest quality you can buy; every rule you move from `AGENTS.md` into a lint rule or test is enforced for free on every run.
-- `models`: per-agent model override. A cheaper model for the verifier or reviewers is the main lever on cost.
+- `models`, `effort`: per-agent model and reasoning effort, for example `"effort": { "codex": "low" }`. These change price and speed, not token count.
+- `verify`: `"auto"` (default) or `"always"`. `verifyOverLines` (default 120) is the size above which a review always runs.
+- `context`: set `false` to stop handing files to the builder up front. `contextChars` (default 20000) caps how much is handed over.
 - `style`: the default design style for this project (see `orch styles`).
 - `designer`, `critic`, `design`: who designs, who critiques, and whether `orch build` runs the design loop. The designer defaults to Antigravity when it is installed.
 - `reviewers`: lens names (`correctness`, `security`, `simplicity`, `tests`, `design`) or `{ "lens": "security", "agent": "codex" }` to pin one.

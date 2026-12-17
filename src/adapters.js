@@ -32,13 +32,14 @@ function parseJsonLines(stdout) {
 const codex = {
   name: 'codex',
   bin: 'codex',
-  async run({ prompt, cwd, write, model, sessionId, timeoutMs }) {
+  async run({ prompt, cwd, write, model, effort, sessionId, timeoutMs }) {
     const sandbox = write ? 'workspace-write' : 'read-only';
     const args = ['exec'];
     if (sessionId) args.push('resume', checked(sessionId, ID, 'session id'), '-c', `sandbox_mode=${sandbox}`);
     else args.push('-s', sandbox);
     args.push('--json', '--skip-git-repo-check');
     if (model) args.push('-m', checked(model, MODEL, 'model'));
+    if (effort) args.push('-c', `model_reasoning_effort=${checked(effort, MODEL, 'effort')}`);
     args.push('-');
     const res = await runAgentBin('codex', args, { cwd, input: prompt, timeoutMs });
     const events = parseJsonLines(res.stdout);
@@ -63,7 +64,7 @@ const codex = {
 const agy = {
   name: 'agy',
   bin: 'agy',
-  async run({ prompt, cwd, write, model, sessionId, timeoutMs, promptFile }) {
+  async run({ prompt, cwd, write, model, effort, sessionId, timeoutMs, promptFile }) {
     const body =
       prompt.length > LONG_PROMPT && promptFile
         ? `Read the file ${promptFile} and follow the instructions in it exactly. Your reply must be the reply that file asks for.`
@@ -77,6 +78,7 @@ const agy = {
       const args = ['-p', text, '--output-format', 'json', '--mode', 'auto'];
       if (!write) args.push('--sandbox');
       if (model) args.push('--model', checked(model, MODEL, 'model'));
+      if (effort) args.push('--effort', checked(effort, MODEL, 'effort'));
       if (resume) args.push('-r', checked(resume, ID, 'session id'));
       const r = await runAgentBin('agy', args, { cwd, timeoutMs });
       let parsed = null;
@@ -142,7 +144,8 @@ export function installed() {
 }
 
 export class Session {
-  constructor({ runDir, timeoutMs, models = {} }) {
+  constructor({ runDir, timeoutMs, models = {}, effort = {} }) {
+    this.effort = effort;
     this.runDir = runDir;
     this.timeoutMs = timeoutMs;
     this.models = models;
@@ -165,6 +168,7 @@ export class Session {
       sessionId,
       promptFile,
       model: this.models[agentName] || null,
+      effort: this.effort[agentName] || null,
       timeoutMs: this.timeoutMs,
     });
     result.seconds = Math.round((Date.now() - started) / 1000);

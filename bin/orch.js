@@ -10,6 +10,8 @@ const HELP = `orch: agents write, checks and a different agent verify, you read 
 
   orch build "<task>"     Build-verify loop: agent writes, checks run, another agent verifies, issues go back.
                             --builder <agent>  --verifier <agent>  --rounds <n>
+                            --files a.js,b.js   hand these files to the builder up front (it finds likely ones itself otherwise)
+                            --verify            always run the agent review, even on a small tested change
                             --design      then a designer agent polishes the interface and a critic reviews it
                             --no-design   skip that for one run when it is on in orch.config.json
   orch design "<task>"    Design loop only: designer agent works on the interface, a different agent critiques it.
@@ -34,7 +36,7 @@ Agents: codex, agy (Antigravity), claude. Run it from inside the repository you 
 const [command, ...argv] = process.argv.slice(2);
 
 try {
-  const { flags, rest } = parseArgs(argv, ['builder', 'verifier', 'designer', 'critic', 'auditor', 'style', 'rounds', 'base']);
+  const { flags, rest } = parseArgs(argv, ['builder', 'verifier', 'designer', 'critic', 'auditor', 'style', 'rounds', 'base', 'files']);
   let code;
   if (command === 'build') code = await build(rest.join(' '), flags);
   else if (command === 'design') code = await design(rest.join(' '), flags);

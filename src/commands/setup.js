@@ -55,7 +55,7 @@ export async function init() {
       checks: detectChecks(root),
       designer: cfg.designer,
       critic: cfg.critic,
-      design: frontend,
+      design: false,
       maxRounds: 3,
       reviewers: frontend ? ['correctness', 'security', 'design'] : ['correctness', 'security', 'simplicity'],
       models: {},

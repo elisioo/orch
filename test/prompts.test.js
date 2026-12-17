@@ -1,7 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isUiFile, loadGuide } from '../src/design.js';
+import { skipVerifyReason } from '../src/commands/build.js';
+import { termsOf } from '../src/context.js';
 import { isSensitivePath, scanText } from '../src/guard.js';
+
+test('agent review is skipped only for small, tested, low-risk changes', () => {
+  const cfg = { verify: 'auto', checks: ['npm test'], verifyOverLines: 120 };
+  const patch = '+++ b/src/cart.js\n+a\n-b\n context';
+  const small = { patch, files: ['src/cart.js', 'src/cart.test.js'] };
+  assert.match(skipVerifyReason(cfg, small), /2 changed lines/);
+  assert.equal(skipVerifyReason({ ...cfg, verify: 'always' }, small), null);
+  assert.equal(skipVerifyReason({ ...cfg, checks: [] }, small), null);
+  assert.equal(skipVerifyReason(cfg, { patch, files: ['src/cart.js'] }), null, 'no test touched');
+  assert.equal(skipVerifyReason(cfg, { patch, files: ['src/auth/login.js', 'src/auth/login.test.js'] }), null, 'risky path');
+  assert.equal(skipVerifyReason(cfg, { patch: '+x\n'.repeat(200), files: small.files }), null, 'too large');
+});
+
+test('task terms prefer identifiers and drop filler words', () => {
+  const terms = termsOf('Add an optional discount code to cartTotal and update the README');
+  assert.equal(terms[0], 'cartTotal');
+  assert.ok(terms.includes('discount'));
+  assert.ok(!terms.includes('optional') && !terms.includes('update'));
+});
 import { describeChange, parseVerdict } from '../src/prompts.js';
 
 test('sensitive paths are recognised, examples are not', () => {

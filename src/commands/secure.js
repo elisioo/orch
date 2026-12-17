@@ -62,7 +62,7 @@ export async function secure(flags) {
   const root = await repoRoot(process.cwd());
   const cfg = loadConfig(root, flags);
   await ignoreOrchDir(root);
-  const session = new Session({ runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models });
+  const session = new Session({ runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort });
 
   log('guard: checking .gitignore, tracked files and secrets (no agent)');
   const added = await ensureIgnored(root);

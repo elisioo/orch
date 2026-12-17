@@ -20,7 +20,7 @@ export async function review(flags) {
   }
 
   const runDir = path.join(root, '.orch', 'runs', `${stamp()}-review`);
-  const session = new Session({ runDir, timeoutMs: cfg.timeoutMs, models: cfg.models });
+  const session = new Session({ runDir, timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort });
   const patchFile = path.join(runDir, 'change.diff');
   fs.writeFileSync(patchFile, change.patch);
   const described = describeChange(change, patchFile, cfg.inlineDiffChars);
