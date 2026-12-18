@@ -31,5 +31,10 @@
       "standard": "high",
       "heavy": "high"
     }
-  }
+  },
+  "agents": [
+    "agy",
+    "claude",
+    "codex"
+  ]
 }

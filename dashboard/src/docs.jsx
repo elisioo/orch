@@ -68,7 +68,7 @@ const SECTIONS = [
           <B>Chat</B> runs the same commands from this page. Pick a project (or <B>Choose a folder…</B> for a new
           one), a command and a size, type the task and press Enter. You see each round as it happens, then a short
           reply saying what was done and what to do next, with the full report under it. The tracker above the chat
-          counts the tokens used and saved.
+          counts the tokens used, new and read from the agents' cache.
         </P>
       </>
     ),
@@ -141,7 +141,7 @@ const SECTIONS = [
         <Cmd>orch dashboard --all</Cmd>
         <P>
           Opens this page for the current repository, or for every project with <C>--all</C>. <B>Overview</B> shows
-          the tokens used and how many were saved by reading from the agents' cache; <B>Runs</B> lists each run, and{" "}
+          the tokens used, how many the agents read from their own cache, and orch's measured saving from the benchmark; <B>Runs</B> lists each run, and{" "}
           <B>Usage over time</B>, <B>Agents</B> and <B>Models</B> break it down. Press Refresh in the sidebar after a
           run. After you update orch, stop the dashboard with Ctrl+C and start it again.
         </P>

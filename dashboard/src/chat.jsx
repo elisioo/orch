@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -10,7 +11,7 @@ import {
   FolderOpen,
   LoaderCircle,
   MessageSquarePlus,
-  PiggyBank,
+  Database,
   RefreshCcw,
   Square,
 } from "lucide-react";
@@ -49,6 +50,9 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Workflow as WorkflowIcon } from "lucide-react";
+import { WorkflowView } from "./workflow.jsx";
+import { chatOptions, hasUnfilledSuggestion, suggestionDraft, suggestions } from "./chat-suggestions.js";
 
 const number = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -144,12 +148,12 @@ function TurnUsage({ usage }) {
   if (!usage?.calls) return null;
   return (
     <span className="tabular-nums">
-      {compact.format(usage.fresh)} of {compact.format(usage.tokens)} tokens processed · {compact.format(usage.saved)} saved
+      {compact.format(usage.tokens)} tokens · {compact.format(usage.fresh)} new · {compact.format(usage.saved)} from cache
     </span>
   );
 }
 
-function Turn({ turn, onRetry, busy }) {
+function Turn({ turn, onRetry, onWorkflow, busy }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -223,6 +227,10 @@ function Turn({ turn, onRetry, busy }) {
               {status.label}
             </Badge>
             <TurnUsage usage={turn.usage} />
+            <Button type="button" size="sm" variant="outline" className="min-h-11 rounded-full md:min-h-8" onClick={() => onWorkflow(turn)}>
+              <WorkflowIcon aria-hidden="true" />
+              View workflow
+            </Button>
             {!running && (
               <span className="ml-auto flex items-center">
                 {turn.report && (
@@ -245,25 +253,25 @@ function Turn({ turn, onRetry, busy }) {
   );
 }
 
-// Saved tokens are input the agents read back from their prompt cache instead of processing again.
-// Without the cache, all of the run's tokens would have been fresh.
+// Cache reads are input the agents read back from their own prompt cache: they happen with or without orch and are
+// still charged at a reduced rate, so they are shown as what they are, not as orch's saving.
 function Tracker({ usage, running }) {
   const u = usage || { tokens: 0, fresh: 0, saved: 0, calls: 0 };
   const less = u.tokens ? Math.round((u.saved / u.tokens) * 100) : 0;
   const stats = [
-    { label: "Without the cache", value: compact.format(u.tokens), detail: "every token processed fresh" },
-    { label: "Actually processed", value: compact.format(u.fresh), detail: "new input and output" },
-    { label: "Tokens saved", value: compact.format(u.saved), detail: u.tokens ? `${less}% less, read back from cache` : "read back from cache", highlight: true },
+    { label: "All tokens", value: compact.format(u.tokens), detail: "everything the agents handled" },
+    { label: "New tokens", value: compact.format(u.fresh), detail: "not read from cache" },
+    { label: "Read from cache", value: compact.format(u.saved), detail: u.tokens ? `${less}% of all, charged at a reduced rate` : "the agents' own prompt cache", highlight: true },
     { label: "Agent calls", value: number.format(u.calls), detail: running ? "updating while it runs" : "in this chat" },
   ];
   return (
-    <section aria-label="Tokens used and saved in this chat" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+    <section aria-label="Tokens used in this chat" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
       {stats.map((s) => (
-        <div key={s.label} className={`rounded-xl border p-3 ${s.highlight ? "border-success bg-success/40" : "border-border bg-card"}`}>
+        <div key={s.label} className="rounded-xl border border-border bg-card p-3">
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            {s.highlight && <PiggyBank className="size-3.5" aria-hidden="true" />}
+            {s.highlight && <Database className="size-3.5" aria-hidden="true" />}
             {s.label}
-            {running && s.highlight && <span className="ml-auto size-2 rounded-full bg-success-foreground motion-safe:animate-pulse" aria-label="updating live" />}
+            {running && s.highlight && <span className="ml-auto size-2 rounded-full bg-primary motion-safe:animate-pulse" aria-label="updating live" />}
           </p>
           <p className="mt-1 text-xl font-semibold tabular-nums text-foreground">{s.value}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">{s.detail}</p>
@@ -306,15 +314,16 @@ function Picker({ label, value, options, onChange, disabled, empty, extra }) {
   );
 }
 
-function Composer({ onSend, onStop, running, disabled, lockedProject, projects, project, onProject, onPickFolder, picking }) {
+function Composer({ onSend, onStop, running, disabled, lockedProject, onNewChat, projects, project, onProject, onPickFolder, picking, showScrollDown, onScrollDown }) {
   const [text, setText] = useState("");
   const [command, setCommand] = useState("build");
   const [tier, setTier] = useState("");
   const spec = COMMANDS.find((c) => c.id === command);
-  const ready = !disabled && !running && project && (!spec.prompt || text.trim());
+  const incomplete = spec.prompt && hasUnfilledSuggestion(text);
+  const ready = !disabled && !running && project && (!spec.prompt || (text.trim() && !incomplete));
   const send = async () => {
     if (!ready) return;
-    const ok = await onSend({ command, prompt: spec.prompt ? text : "", options: tier ? { tier } : {} });
+    const ok = await onSend({ command, prompt: spec.prompt ? text : "", options: chatOptions(command, text, tier) });
     if (ok) setText("");
   };
   return (
@@ -325,14 +334,47 @@ function Composer({ onSend, onStop, running, disabled, lockedProject, projects, 
         send();
       }}
     >
-      <InputGroup className="bg-card">
+      {showScrollDown && (
+        <Button
+          type="button"
+          size="icon"
+          variant="outline"
+          aria-label="Scroll to latest messages"
+          onClick={onScrollDown}
+          className="absolute -top-11 left-1/2 size-9 -translate-x-1/2 rounded-full bg-card/95 shadow-md backdrop-blur hover:bg-accent"
+        >
+          <ArrowDown className="size-4" aria-hidden="true" />
+        </Button>
+      )}
+      {suggestions[command] && !text && !running && (
+        <div role="group" aria-label="Prompt suggestions" className="mb-2 flex gap-2 overflow-x-auto xl:mx-auto xl:max-w-3xl">
+          {suggestions[command].map(([label, instruction]) => (
+            <Button key={label} type="button" size="sm" variant="outline" disabled={disabled}
+              className="min-h-8 shrink-0 rounded-full py-1"
+              onClick={(event) => {
+                const input = event.currentTarget.form.elements.namedItem("prompt");
+                const draft = suggestionDraft(instruction);
+                setText(draft);
+                requestAnimationFrame(() => {
+                  input.focus({ preventScroll: true });
+                  input.setSelectionRange(draft.indexOf("["), draft.indexOf("]") + 1);
+                });
+              }}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+      {incomplete && <p className="mb-2 text-xs text-muted-foreground xl:mx-auto xl:max-w-3xl">Replace the bracketed details before sending.</p>}
+      <InputGroup className="bg-card xl:mx-auto xl:max-w-3xl">
         <InputGroupTextarea
+          name="prompt"
           aria-label={spec.prompt ? `Task for orch ${command}` : `orch ${command} needs no task`}
           placeholder={spec.prompt ? `What should orch ${command}? Press Enter to start, Shift+Enter for a new line.` : `orch ${command} works on the project as it is. Press Send to start.`}
           value={spec.prompt ? text : ""}
           disabled={!spec.prompt || disabled}
           rows={3}
-          className="max-h-60 min-h-20"
+          className="field-sizing-fixed h-20 overflow-y-auto"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -343,10 +385,17 @@ function Composer({ onSend, onStop, running, disabled, lockedProject, projects, 
         />
         <InputGroupAddon align="block-end" className="flex-wrap gap-1">
           {lockedProject ? (
-            <span className="flex min-h-9 items-center gap-1.5 px-1.5 text-xs md:min-h-0">
-              <FolderGit2 className="size-3.5" aria-hidden="true" />
-              {lockedProject}
-            </span>
+            // A chat stays in one project, so follow-ups and Run again land in the same place. Say so, and offer the way out.
+            <>
+              <span className="flex min-h-9 items-center gap-1.5 px-1.5 text-xs md:min-h-0" title="This chat's runs all happen in this project">
+                <FolderGit2 className="size-3.5" aria-hidden="true" />
+                {lockedProject}
+              </span>
+              <InputGroupButton type="button" size="xs" variant="ghost" className="min-h-9 text-muted-foreground md:min-h-0" onClick={onNewChat} disabled={running}>
+                <FolderOpen aria-hidden="true" />
+                Use another project
+              </InputGroupButton>
+            </>
           ) : (
             <Picker label="Project" value={project || ""} options={projects.map((p) => ({ id: p.path, label: p.name, hint: p.path }))} onChange={onProject}
               disabled={running || picking}
@@ -383,8 +432,43 @@ export function ChatView({ repo }) {
   const [project, setProject] = useState(repo?.path || null);
   const [error, setError] = useState(null);
   const [sending, setSending] = useState(false);
-  const bottom = useRef(null);
-  const lastCount = useRef(0);
+  // The run whose workflow fills the page (its tag), or null for the conversation. Back or Escape returns.
+  const [viewing, setViewing] = useState(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  useEffect(() => {
+    if (!viewing) return;
+    const onKey = (e) => e.key === "Escape" && setViewing(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewing]);
+
+  const hasTurns = Boolean(chat?.turns?.length);
+  const lastTurn = chat?.turns?.at(-1);
+  const updateScrollDown = useCallback(() => {
+    if (!hasTurns || viewing) {
+      setShowScrollDown(false);
+      return;
+    }
+    const distance = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+    setShowScrollDown(distance > 160);
+  }, [hasTurns, viewing]);
+
+  useEffect(() => {
+    updateScrollDown();
+    const frame = requestAnimationFrame(updateScrollDown);
+    window.addEventListener("scroll", updateScrollDown, { passive: true });
+    window.addEventListener("resize", updateScrollDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", updateScrollDown);
+      window.removeEventListener("resize", updateScrollDown);
+    };
+  }, [updateScrollDown, chat?.id, chat?.turns?.length, lastTurn?.status, lastTurn?.progress?.length, lastTurn?.report?.length]);
+
+  const scrollToBottom = useCallback(() => {
+    const behavior = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior });
+  }, []);
 
   const loadList = useCallback(async () => {
     try {
@@ -434,12 +518,6 @@ export function ChatView({ repo }) {
     };
   }, [selected, loadChat, loadList, chat?.running]);
 
-  const turns = chat?.turns.length || 0;
-  useEffect(() => {
-    if (turns > lastCount.current) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-    lastCount.current = turns;
-  }, [turns]);
-
   async function send({ command, prompt, options }) {
     setSending(true);
     setError(null);
@@ -484,6 +562,11 @@ export function ChatView({ repo }) {
 
   const projects = list?.projects || [];
   const running = Boolean(chat?.running);
+
+  const shown = viewing ? chat?.turns.findIndex((t) => t.tag === viewing) ?? -1 : -1;
+  if (shown >= 0) {
+    return <WorkflowView turn={chat.turns[shown]} index={shown} count={chat.turns.length} onBack={() => setViewing(null)} />;
+  }
 
   return (
     <div className="grid min-h-[calc(100dvh-12rem)] grid-cols-1 gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
@@ -538,18 +621,17 @@ export function ChatView({ repo }) {
 
         <div className="flex min-h-64 flex-1 flex-col gap-6">
           {chat ? (
-            chat.turns.map((t) => <Turn key={t.tag} turn={t} busy={running || sending} onRetry={(turn) => send(turn)} />)
+            chat.turns.map((t) => <Turn key={t.tag} turn={t} busy={running || sending} onRetry={(turn) => send(turn)} onWorkflow={(turn) => setViewing(turn.tag)} />)
           ) : (
             <div className="m-auto max-w-md text-center text-sm text-muted-foreground">
               <p className="text-base font-medium text-foreground">Start an orch run from here</p>
               <p className="mt-1">
                 Pick a project and a command, describe the task, and press Enter. It runs the same as <code className="font-mono">orch build "…"</code> in a terminal, and
-                the tokens and savings above update while it works.
+                the token counts above update while it works.
               </p>
               {list && projects.length === 0 && <p className="mt-3">No projects yet: run orch once in a repository, or start the dashboard inside one.</p>}
             </div>
           )}
-          <div ref={bottom} />
         </div>
 
         <Composer
@@ -558,11 +640,14 @@ export function ChatView({ repo }) {
           running={running}
           disabled={sending || !list}
           lockedProject={chat ? chat.projectName || chat.project : null}
+          onNewChat={() => setSelected(null)}
           projects={projects}
           project={project}
           onProject={setProject}
           onPickFolder={pickFolder}
           picking={picking}
+          showScrollDown={showScrollDown}
+          onScrollDown={scrollToBottom}
         />
       </div>
     </div>

@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { diff, snapshot } from './git.js';
 import { runShell } from './proc.js';
+import { explain } from './failures.js';
 import { describeChange, formatIssues, parseVerdict } from './prompts.js';
-import { escalate, readTier } from './routing.js';
+import { escalate, readTier, reviewTier } from './routing.js';
 import { log } from './util.js';
 
 async function runChecks(root, checks, timeoutMs) {
@@ -28,6 +29,7 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
   let writeTier = tiers.write || 'standard';
   let checkFailures = 0;
   let writerSession = null;
+  let writerAgent = writer; // who wrote last: another agent when the writer hit its limit
   let issuesText = null;
   let source = null;
   const summaries = [];
@@ -35,20 +37,22 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
 
   for (let round = 1; round <= cfg.maxRounds; round++) {
     if (round > 1) writeTier = escalate(writeTier, source, checkFailures);
-    log(`\n${tag} round ${round}: ${session.label(writer, writeTier)} ${round === 1 ? verbs.first : 'fixes'}`);
+    log(`\n${tag} round ${round}: ${session.label(session.available(writer) || writer, writeTier)} ${round === 1 ? verbs.first : 'fixes'}`);
     const prompt = round === 1 ? prompts.first() : prompts.fix(issuesText, source, Boolean(writerSession));
-    let written = await session.call(writer, { tag: `${tag}${round}-write`, prompt, cwd: root, write: true, sessionId: writerSession, tier: writeTier });
-    if (written.error && writerSession) {
-      log(`   could not resume the session (${written.error}); starting fresh`);
-      written = await session.call(writer, { tag: `${tag}${round}-write-retry`, prompt: prompts.fix(issuesText, source, false), cwd: root, write: true, tier: writeTier });
+    const fresh = round === 1 ? null : prompts.fix(issuesText, source, false);
+    let written = await session.call(writer, { tag: `${tag}${round}-write`, prompt, freshPrompt: fresh, cwd: root, write: true, sessionId: writerSession, sessionAgent: writerAgent, tier: writeTier });
+    if (written.error && writerSession && written.failure?.kind === 'other') {
+      log(`   could not resume the session (${written.failure.message}); starting fresh`);
+      written = await session.call(writer, { tag: `${tag}${round}-write-retry`, prompt: fresh, cwd: root, write: true, tier: writeTier });
     }
-    if (written.error) return { passed: false, reason: `${writer} failed: ${written.error}` };
+    if (written.error) return { passed: false, reason: explain(written.failure, written.handoffs), failure: written.failure };
     writerSession = written.sessionId;
+    writerAgent = written.agent;
     summaries.push(cfg.maxRounds > 1 && round > 1 ? `Round ${round} fixes:\n${written.text.trim()}` : written.text.trim());
 
     const writtenTree = await snapshot(root);
     const change = await diff(root, base, writtenTree);
-    if (!change.files.length) return { passed: false, reason: `${writer} changed no files. Its reply:\n${written.text.trim()}` };
+    if (!change.files.length) return { passed: false, reason: `${written.agent} changed no files. Its reply:\n${written.text.trim()}` };
     log(`   ${change.files.length} file(s) changed in total`);
 
     if (cfg.checks.length) {
@@ -66,11 +70,11 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
     const skipped = skipRead ? skipRead(change) : null;
     if (skipped) {
       log(`   agent review skipped: ${skipped}`);
-      return { passed: true, round, summary: summaries.join('\n\n'), stat: change.stat, files: change.files, minor: [], skipped };
+      return { passed: true, round, writer: writerAgent, reader, summary: summaries.join('\n\n'), stat: change.stat, files: change.files, minor: [], skipped };
     }
 
-    const readerTier = (tiers.read || readTier)(change);
-    log(`   ${session.label(reader, readerTier)} ${verbs.read}`);
+    const readerTier = reviewTier((tiers.read || readTier)(change), writeTier, session.available(reader) === writerAgent);
+    log(`   ${session.label(session.available(reader) || reader, readerTier)} ${verbs.read}`);
     const patchFile = path.join(session.runDir, `${tag}${round}.diff`);
     fs.writeFileSync(patchFile, change.patch);
     const read = await session.call(reader, {
@@ -79,17 +83,19 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
       cwd: root,
       tier: readerTier,
     });
-    if (read.error) return { passed: false, reason: `${reader} failed: ${read.error}` };
+    if (read.error) return { passed: false, reason: explain(read.failure, read.handoffs), failure: read.failure };
     if ((await snapshot(root)) !== writtenTree) {
-      return { passed: false, reason: `${reader} edited files, which a reviewing agent must not do. Check "git diff" before trusting this change.` };
+      return { passed: false, reason: `${read.agent} edited files, which a reviewing agent must not do. Check "git diff" before trusting this change.` };
     }
     const verdict = parseVerdict(read.text);
-    if (!verdict) return { passed: false, reason: `${reader} gave no readable verdict. Its reply:\n${read.text.trim()}` };
+    if (!verdict) return { passed: false, reason: `${read.agent} gave no readable verdict. Its reply:\n${read.text.trim()}` };
 
     if (!verdict.blockers.length) {
       return {
         passed: true,
         round,
+        writer: writerAgent,
+        reader: read.agent,
         summary: summaries.join('\n\n'),
         stat: change.stat,
         files: change.files,
@@ -111,9 +117,12 @@ export function stageOutcome(stages, about = '', otherwise = null) {
   const failed = stages.find((s) => !s.outcome.passed);
   const lead = about ? `${about} ` : '';
   if (failed) {
+    const advice = failed.outcome.failure?.advice;
     return {
       done: `${lead}${failed.name} did not pass: ${failed.outcome.reason}`,
-      next: 'The agents\' changes are still in your working tree. Read the blocking issues in the report, then run it again with more detail, or fix them by hand.',
+      next: advice
+        ? `${advice} Anything the agents changed so far is still in your working tree.`
+        : 'The agents\' changes are still in your working tree. Read the blocking issues in the report, then run it again with more detail, or fix them by hand.',
     };
   }
   const last = stages.at(-1).outcome;
@@ -136,11 +145,17 @@ export function finish({ root, session, stages, preface = [], about = '', otherw
       out.push(`${s.name}: NOT PASSED: ${o.reason}`, '');
       continue;
     }
-    const how = o.skipped ? `Checks green. Agent review skipped to save tokens (${o.skipped}); add --verify to force one.` : `Checks green and ${s.reader} approved.`;
-    out.push(`${s.name}: PASSED in ${o.round} round(s). ${how}`, '', `${s.writer}'s summary:\n${o.summary}`);
-    if (o.minor.length) out.push('', `Non-blocking notes from ${s.reader}:\n${formatIssues(o.minor)}`);
+    const actualWriter = o.writer || s.writer;
+    const actualReader = o.reader || s.reader;
+    const how = o.skipped ? `Checks green. Agent review skipped to save tokens (${o.skipped}); add --verify to force one.` : `Checks green and ${actualReader} approved.`;
+    out.push(`${s.name}: PASSED in ${o.round} round(s). ${how}`, '', `${actualWriter}'s summary:\n${o.summary}`);
+    if (o.minor.length) out.push('', `Non-blocking notes from ${actualReader}:\n${formatIssues(o.minor)}`);
     out.push('');
   }
+  if (session.handoffs.length) {
+    out.push('Handed over:', ...session.handoffs.map((h) => `  ${h.message}, so ${h.to} did ${h.tag}`), '');
+  }
+  for (const s of stages) if (s.outcome.failure) out.push(`What to do: ${s.outcome.failure.advice}`, '');
   const last = stages.filter((s) => s.outcome.passed).pop();
   if (last) out.push(last.outcome.stat, '');
   if (stages.length) {

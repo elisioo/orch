@@ -190,3 +190,112 @@
   from { background-position: 100% 0; }
   to { background-position: -100% 0; }
 }
+
+/* Workflow diagram: a quiet dot grid, a glow on the step that is working, and dashes that move along the live edge. */
+@utility dot-grid {
+  background-color: var(--background);
+  background-image: radial-gradient(color-mix(in oklab, var(--muted-foreground) 28%, transparent) 1px, transparent 1.2px);
+  background-size: 18px 18px;
+}
+
+@utility node-glow {
+  animation: node-glow 1.8s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--primary) 30%, transparent);
+  }
+}
+
+@utility edge-flow {
+  animation: edge-flow 0.9s linear infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes node-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 24px 6px color-mix(in oklab, var(--primary) 40%, transparent);
+  }
+}
+
+@keyframes edge-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+/* Three dots that bounce in the live step's bubble, like someone typing. */
+@utility typing-dots {
+  display: inline-flex;
+  gap: 2px;
+  & > i {
+    width: 4px;
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--primary);
+    animation: typing-dot 1.2s ease-in-out infinite;
+  }
+  & > i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  & > i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & > i {
+      animation: none;
+    }
+  }
+}
+
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* The working step's newest line slides in under its card, with a blinking caret after it. */
+@utility feed-in {
+  animation: feed-in 0.35s ease-out;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@utility caret {
+  display: inline-block;
+  width: 6px;
+  height: 11px;
+  margin-left: 3px;
+  vertical-align: -1px;
+  background: var(--primary);
+  animation: caret-blink 1s steps(1) infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes feed-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}

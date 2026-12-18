@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { latestBenchmark } from '../benchmark.js';
 import { Chats } from '../chats.js';
 import { defaultModels, editableConfig, saveConfig } from '../config.js';
 import { listStyles } from '../design.js';
@@ -106,7 +107,7 @@ export function dashboardServer({ root, home = orchHome(), scope = root ? 'repo'
         }
         json(await usage(which));
       } else if (url.pathname === '/api/info') {
-        json({ scope, repo: root ? { name: path.basename(root), path: root } : null, setup: setup(root) });
+        json({ scope, repo: root ? { name: path.basename(root), path: root } : null, setup: setup(root), benchmark: latestBenchmark() });
       } else if (url.pathname === '/' || /^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname) || /^\/[\w-]+\.png$/.test(url.pathname)) {
         const file = path.join(assets, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
         const body = await readFile(file);

@@ -17,30 +17,50 @@ export function readSaved(root) {
   }
 }
 
-export function loadConfig(root, flags = {}) {
+// have is the agents installed on this machine. With one agent, every job goes to it, and each call still gets the
+// model its size deserves (see routing.js). A saved agent that is not installed here falls back to one that is,
+// with a note, so a config written on a machine with all three agents still runs on a machine with one.
+export function loadConfig(root, flags = {}, have = installed()) {
   const saved = readSaved(root);
-  const have = installed();
   if (!have.length) throw new Error('No agent CLI found. Install at least one of: codex, agy, claude.');
 
-  const builder = flags.builder || saved.builder || have[0];
-  const verifier = flags.verifier || saved.verifier || have.find((a) => a !== builder) || builder;
-  const designer = flags.designer || saved.designer || (have.includes('agy') ? 'agy' : builder);
-  const critic = flags.critic || saved.critic || have.find((a) => a !== designer) || designer;
-  for (const a of [builder, verifier, designer, critic]) {
-    if (!have.includes(a)) throw new Error(`Agent "${a}" is not installed. Installed: ${have.join(', ')}`);
-  }
+  const notes = [];
+  const pool = saved.agents == null ? have : have.filter((agent) => saved.agents.includes(agent));
+  if (!pool.length) throw new Error('No selected agent is installed. Choose an installed agent in Configuration.');
+  const unavailable = (agent) => have.includes(agent) ? 'is not selected' : 'is not installed here';
+  const pick = (role, fallback) => {
+    if (flags[role]) {
+      if (!have.includes(flags[role])) throw new Error(`Agent "${flags[role]}" is not installed. Installed: ${have.join(', ')}`);
+      if (!pool.includes(flags[role])) throw new Error(`Agent "${flags[role]}" is not selected for this repository.`);
+      return flags[role];
+    }
+    if (!saved[role]) return fallback;
+    if (pool.includes(saved[role])) return saved[role];
+    notes.push(`${role}: ${saved[role]} ${unavailable(saved[role])}, so ${fallback} does this job`);
+    return fallback;
+  };
+  const builder = pick('builder', pool[0]);
+  const verifier = pick('verifier', pool.find((a) => a !== builder) || builder);
+  const designer = pick('designer', pool.includes('agy') ? 'agy' : builder);
+  const critic = pick('critic', pool.find((a) => a !== designer) || designer);
+  const auditor = pick('auditor', verifier);
 
   if (flags.tier && !TIERS.includes(flags.tier)) throw new Error(`--tier must be one of: ${TIERS.join(', ')}`);
 
-  const pool = have;
   const lenses = saved.reviewers || ['correctness', 'security', 'simplicity'];
-  const reviewers = lenses.map((r, i) => (typeof r === 'string' ? { lens: r, agent: pool[i % pool.length] } : r));
+  const reviewers = lenses.map((r, i) => {
+    const agent = pool[i % pool.length];
+    if (typeof r === 'string') return { lens: r, agent };
+    if (pool.includes(r.agent)) return r;
+    notes.push(`${r.lens} reviewer: ${r.agent} ${unavailable(r.agent)}, so ${agent} does this job`);
+    return { ...r, agent };
+  });
 
   return {
     builder,
     verifier,
     sameModel: builder === verifier,
-    auditor: flags.auditor || saved.auditor || verifier,
+    auditor,
     designer,
     critic,
     style: flags.style || saved.style || null,
@@ -59,7 +79,9 @@ export function loadConfig(root, flags = {}) {
     lean: saved.lean !== false,
     effort: saved.effort || {},
     reviewers,
+    agents: pool,
     installed: have,
+    notes,
   };
 }
 
@@ -86,7 +108,7 @@ export function editableConfig(root) {
     const setting = saved.models?.[agent];
     models[agent] = Object.fromEntries(TIERS.map((t) => [t, (typeof setting === 'string' ? setting : setting?.[t]) || '']));
   }
-  return { design: Boolean(saved.design), verify: saved.verify === 'always', lean: saved.lean !== false, style: saved.style || null, models };
+  return { agents: saved.agents ?? null, design: Boolean(saved.design), verify: saved.verify === 'always', lean: saved.lean !== false, style: saved.style || null, models };
 }
 
 class ConfigError extends Error {
@@ -103,6 +125,11 @@ export function saveConfig(root, changes) {
     if (SWITCHES.includes(key)) {
       if (typeof value !== 'boolean') throw new ConfigError(`${key} must be true or false.`);
       saved[key] = key === 'verify' ? (value ? 'always' : 'auto') : value;
+    } else if (key === 'agents') {
+      if (!Array.isArray(value) || !value.length || value.some((name) => !Object.hasOwn(ADAPTERS, name))) {
+        throw new ConfigError('Choose at least one supported agent.');
+      }
+      saved.agents = [...new Set(value)];
     } else if (key === 'style') {
       if (value === null) delete saved.style;
       else {

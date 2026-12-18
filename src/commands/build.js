@@ -17,7 +17,7 @@ async function setup(flags, designing) {
   // Ask before any agent starts, so the question never arrives minutes into a run.
   if (designing || cfg.design) cfg.style = await resolveStyle(cfg);
   await ignoreOrchDir(root);
-  const session = new Session({ command: designing ? 'design' : 'build', repo: root, runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
+  const session = new Session({ command: designing ? 'design' : 'build', repo: root, runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean, agents: cfg.agents });
   if (!cfg.checks.length) log('note: no checks configured. Add test and lint commands to orch.config.json; they catch problems for free.');
   const dirty = await isDirty(root);
   const ignored = await ensureIgnored(root);
@@ -70,6 +70,7 @@ export async function build(task, flags) {
   if (!task.trim()) throw new Error('Give the task in quotes: orch build "add a password reset endpoint"');
   const ctx = await setup(flags);
   const { cfg } = ctx;
+  for (const note of cfg.notes) log(`note: ${note}`);
   log(`builder: ${cfg.builder}   verifier: ${cfg.verifier} (${cfg.verify === 'always' ? 'always' : 'only when the change is large, risky or untested'})   checks: ${cfg.checks.length}   max rounds: ${cfg.maxRounds}`);
   const pack = cfg.context ? await contextPack(ctx.root, task, { explicit: cfg.files, budget: cfg.contextChars }) : { text: '', files: [] };
   if (pack.files.length) log(`context: handed the builder ${pack.files.length} file(s) up front: ${pack.files.join('  ')}`);

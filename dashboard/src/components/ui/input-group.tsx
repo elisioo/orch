@@ -95,6 +95,7 @@ function InputGroupButton({
     <Button
       type={type}
       data-size={size}
+      size={size.startsWith("icon-") ? "icon" : "default"}
       variant={variant}
       className={cn(inputGroupButtonVariants({ size }), className)}
       {...props}

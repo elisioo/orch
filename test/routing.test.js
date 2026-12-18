@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { claudeArgs } from '../src/adapters.js';
-import { escalate, lensTier, readTier, resolve, writeTier } from '../src/routing.js';
+import { escalate, lensTier, readTier, resolve, reviewTier, writeTier } from '../src/routing.js';
 
 test('claude gets a model and effort per tier unless the config says otherwise', () => {
   assert.equal(resolve('models', 'claude', 'light'), 'haiku');
@@ -52,4 +52,11 @@ test('lean claude calls load only the file tools the role needs', () => {
   assert.deepEqual(write.slice(-2), ['--resume', 'abc-123']);
   assert.ok(!claudeArgs({ write: true, lean: false }).includes('--tools'));
   assert.throws(() => claudeArgs({ write: true, model: 'x; rm -rf' }), /Invalid model/);
+});
+
+test('one agent reviewing its own work gets a bigger model than the one that wrote it', () => {
+  assert.equal(reviewTier('standard', 'standard', true), 'heavy');
+  assert.equal(reviewTier('standard', 'light', true), 'standard', 'already above the writer');
+  assert.equal(reviewTier('heavy', 'heavy', true), 'heavy', 'nothing above heavy');
+  assert.equal(reviewTier('standard', 'standard', false), 'standard', 'a different agent is already a second opinion');
 });

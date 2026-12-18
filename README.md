@@ -214,14 +214,16 @@ Other settings in the file are kept as they are. Only the dashboard page itself 
 
 **Chat** starts orch runs from the browser instead of the terminal. Pick a project, a command (build, design, review or secure) and optionally a job size, type the task and press Enter: the dashboard runs `orch <command> "<task>"` in that project, exactly as the terminal would, and shows each round, check and review as it happens, then the final report. Stop ends the run. Each chat is saved in `~/.orch/chats/`, and a later prompt in the same chat starts the next run in the same project. Only projects orch has already run in, the repository the dashboard was started in, and folders added with **Choose a folder…** in the project menu can be chosen. That item opens your system's folder dialog (from the orch server, since a web page cannot read a folder's path); the chosen folder must be inside a git repository, and is remembered in `~/.orch/projects.json`. Only one run per project goes at a time, since two runs would edit the same files. Like settings, only the dashboard page can start or stop a run.
 
+Every request in a chat has a **View workflow** button. It fills the page with that run as a live workflow on a dot grid. Each step is a card: your task, files up front, builder, checks, review and result. A card shows what the step did, the agent doing it (Codex, Claude Code or Antigravity), how long it worked, and a status: Success, Failed, Running, Skipped or Idle. While the run goes, the working step glows, a dot travels along the line into it, and its newest lines stream in under its card as orch prints them. Click any step to read everything it printed, live while it works. A dashed line over the cards shows each time failed checks or a blocking review sent the run back to the builder. Drag to move the diagram or a single card, scroll to zoom, and press **Back to chat** or Escape to return.
+
 When a run ends, the chat answers with what it did and the next step to take, for example "Build passed in 1 round, changing 1 file" and "Look over the changes with git diff, try them out, then commit." orch saves that outcome with the run's usage; the full report stays one click below it.
 
 Above the chat, a tracker counts tokens while the run works:
-- **Without the cache**: every token the run used, as if each were processed fresh.
-- **Actually processed**: new input and output.
-- **Tokens saved**: input the agents read back from their prompt cache instead of processing again, and how much less that is.
+- **All tokens**: every token the run's agents handled.
+- **New tokens**: input and output not read from cache.
+- **Read from cache**: input the agents read back from their own prompt cache.
 
-Overview shows the same comparison for all runs, and the Runs table has a Tokens saved column. Cached tokens are still billed, at a fraction of the normal price, so this is the work saved, not a token count your provider leaves off the bill.
+Overview shows the same numbers for all runs, and the Runs table has a From cache column. Cache reads are not orch's saving: agents use their prompt cache with or without orch, and the reads are still charged at a reduced rate. orch's own saving can only be measured by running the same task with and without it, so Overview shows the latest result from `node bench/compare.js` (see "Does it save tokens?") next to these numbers.
 
 agy has no setting file naming its model: it uses the one picked in the Antigravity app. When orch gives agy no model, it asks agy to write its log beside the prompt in `.orch/runs/` and saves the model that log names, so agy calls show as, for example, `gemini-4-carbon-medium` instead of `agy default`. Agents shows the model agy used last.
 
@@ -253,6 +255,16 @@ Every agent call is given a size, and the size picks the model. For Claude:
 | `heavy` | `opus` / high | Reviews of sensitive paths (auth, payments, migrations...) or of more than 400 changed lines; the security audit |
 
 The builder starts cheap and moves up one size when a round fails: on a reviewer's blocker, or when the checks fail a second time. So the big model writes code only after a smaller one has shown it was not enough, and reads code where a missed bug costs most. Each round's log line and the usage table name the model that ran.
+
+**One agent is enough.** With only Codex, Claude Code or Antigravity installed, that agent does every job: building, reviewing, designing and auditing. Each job still gets the model its size calls for. When the agent reviews its own work, the review goes one size above the model that wrote the change, so it is not the same model agreeing with itself. If `orch.config.json` names an agent that is not installed on this machine, its jobs move to an installed one, and the run starts with a `note:` line saying so. `orch doctor` and the dashboard's Agents page show each job's size.
+
+**When an agent fails.** orch reads why an agent call failed and acts on it:
+- **Usage limit reached** or **not signed in**: the job, and the rest of that agent's jobs in the run, go to the next installed agent (Codex, then Claude Code, then Antigravity). The new agent starts fresh from the full instructions, since it cannot continue the first agent's conversation. The run shows `note: codex has reached its usage limit, so claude takes over this job`, the report lists every hand-over, and the dashboard's workflow card shows the agent that did the step.
+- **Service busy or unreachable** (overloaded, 5xx, network errors): tried once more after 15 seconds, then handed over like a limit.
+- **Timed out**: not handed over, since another agent would likely time out on the same task. Split the task or raise `timeoutMinutes`.
+- **Anything else**: reported as it is.
+
+When no agent can take the job, the run stops with one plain line (what happened, what was tried, the agent's own words) and what to do next, for example "Wait for codex's limit to reset, or install or sign in to another agent so orch can hand the job over." The chat shows the same advice as its next step. Anything the agents changed before that stays in your working tree.
 
 - `--tier light|standard|heavy` pins one size for a whole run.
 - `"models": { "claude": { "heavy": "sonnet" } }` changes one size (for example when your plan has no Opus); `"models": { "claude": "sonnet" }` uses one model for everything. `effort` takes the same two forms.

@@ -6,11 +6,11 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const number = new Intl.NumberFormat("en");
 
-// Two lines per day: every token as if none came from the cache, and the tokens actually processed.
-// The gap between them is what the prompt cache saved.
+// Two lines per day: all tokens, and the new ones. The gap is what the agents read from their own prompt cache,
+// which they do with or without orch, so it is not shown as orch's saving.
 const config = {
-  without: { label: "Without the cache", color: "var(--warning-foreground)" },
-  processed: { label: "Actually processed", color: "var(--success-foreground)" },
+  without: { label: "All tokens", color: "var(--warning-foreground)" },
+  processed: { label: "New tokens", color: "var(--success-foreground)" },
 };
 
 const day = (value, opts) => new Date(`${value}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", ...opts });
@@ -31,9 +31,9 @@ export function SavingsChartCard({ days }) {
     <Card className="gap-0 py-0">
       <CardHeader className="block border-b border-border p-0 sm:p-0">
         <div className="flex flex-col gap-1 px-5 py-4 sm:px-6">
-          <CardTitle>Tokens saved over time</CardTitle>
+          <CardTitle>Tokens over time</CardTitle>
           <CardDescription>
-            Daily tokens with and without the agents' prompt cache (UTC). The gap between the lines is what was saved.
+            All tokens and new tokens per day (UTC). The gap between the lines is what the agents read from their own cache.
           </CardDescription>
         </div>
         <div className="grid grid-cols-1 border-t border-border sm:grid-cols-3">
@@ -58,11 +58,11 @@ export function SavingsChartCard({ days }) {
               </span>
             </button>
           ))}
-          <div className="flex flex-col justify-center gap-1 border-t border-border bg-success/40 px-5 py-3 sm:border-t-0 sm:border-l sm:px-6 sm:py-4">
-            <span className="text-xs text-muted-foreground">Saved</span>
-            <span className="text-lg leading-none font-semibold text-success-foreground tabular-nums sm:text-2xl">
+          <div className="flex flex-col justify-center gap-1 border-t border-border px-5 py-3 sm:border-t-0 sm:border-l sm:px-6 sm:py-4">
+            <span className="text-xs text-muted-foreground">Read from cache</span>
+            <span className="text-lg leading-none font-semibold text-foreground tabular-nums sm:text-2xl">
               {compact.format(totals.saved)}
-              <span className="ml-1.5 text-xs font-medium">{less}% less</span>
+              <span className="ml-1.5 text-xs font-medium text-muted-foreground">{less}% of all</span>
             </span>
           </div>
         </div>

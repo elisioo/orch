@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { classify, HAND_OVER } from './failures.js';
 import { runAgentBin, which } from './proc.js';
 import { resolve, TIERS } from './routing.js';
 import { orchHome } from './usage.js';
+import { log } from './util.js';
 
 const ID = /^[\w-]+$/;
 export const MODEL = /^[\w.\-:]+$/;
@@ -53,9 +55,11 @@ const codex = {
       usage.cached += e.usage.cached_input_tokens || 0;
       usage.output += e.usage.output_tokens || 0;
     }
-    const failed = events.find((e) => e.type === 'turn.failed' || e.type === 'error');
+    // Codex exits with code 1 and an empty stderr when a turn fails; the reason is in its JSON events.
+    const failed = events.find((e) => e.type === 'error' || e.type === 'turn.failed');
+    const said = failed?.message || failed?.error?.message || (failed ? JSON.stringify(failed).slice(0, 500) : null);
     return {
-      error: failure(res, 'codex') || (failed ? `codex: ${JSON.stringify(failed).slice(0, 500)}` : null),
+      error: said ? `codex: ${said}` : failure(res, 'codex'),
       text: messages.length ? messages[messages.length - 1].item.text : '',
       sessionId: events.find((e) => e.type === 'thread.started')?.thread_id || sessionId || null,
       usage,
@@ -135,16 +139,19 @@ const agy = {
     }
     const first = toUsage(priorUsage);
     const second = toUsage(out?.usage);
+    const agyMsg = typeof out?.error === 'string' ? out.error : out?.error?.message || (out && out.status !== 'SUCCESS' ? out.message || out.response?.trim() : null);
     return {
       error:
-        failure(res, 'agy') ||
-        (!out
-          ? 'agy returned no JSON'
-          : out.status !== 'SUCCESS'
-            ? `agy status ${out.status}`
-            : !out.response?.trim() && out.denied_actions?.length
-              ? `agy stopped because it was denied: ${out.denied_actions.map((d) => d.display_name || d.action).join(', ')}`
-              : null),
+        agyMsg
+          ? `agy: ${agyMsg}`
+          : failure(res, 'agy') ||
+            (!out
+              ? 'agy returned no JSON'
+              : out.status !== 'SUCCESS'
+                ? `agy status ${out.status}`
+                : !out.response?.trim() && out.denied_actions?.length
+                  ? `agy stopped because it was denied: ${out.denied_actions.map((d) => d.display_name || d.action).join(', ')}`
+                  : null),
       text: out?.response || '',
       sessionId: out?.conversation_id || sessionId || null,
       usage: {
@@ -178,7 +185,8 @@ const claude = {
     } catch {}
     const u = out?.usage || {};
     return {
-      error: failure(res, 'claude') || (!out ? 'claude returned no JSON' : out.is_error ? `claude: ${out.result}` : null),
+      // Claude reports a failed turn (a usage limit, a missing login) in its JSON result, with exit code 1.
+      error: out?.is_error ? `claude: ${out.result}` : failure(res, 'claude') || (!out ? 'claude returned no JSON' : null),
       text: out?.result || '',
       sessionId: out?.session_id || opts.sessionId || null,
       cost: out?.total_cost_usd ?? null,
@@ -200,7 +208,14 @@ export function installed() {
 
 export class Session {
   // repo is the repository root. With it, usage is also copied to the shared store in home, so one dashboard can show every project.
-  constructor({ runDir, command, repo = null, home = orchHome(), timeoutMs, models = {}, effort = {}, tier = null, lean = true, exec = runAgentBin }) {
+  // agents are the installed agents in order of preference: when one hits its usage limit or is not signed in,
+  // the next one takes its jobs for the rest of the run. pause waits before trying a busy service again.
+  constructor({ runDir, command, repo = null, home = orchHome(), timeoutMs, models = {}, effort = {}, tier = null, lean = true, exec = runAgentBin, agents = [], pause = (ms) => new Promise((r) => setTimeout(r, ms)), busyWaitMs = 15_000 }) {
+    this.agents = agents;
+    this.pause = pause;
+    this.busyWaitMs = busyWaitMs;
+    this.unavailable = new Map(); // agent -> why it cannot work for the rest of this run
+    this.handoffs = []; // { tag, from, to, kind, message }
     this.effort = effort;
     this.tier = tier;
     this.lean = lean;
@@ -232,8 +247,54 @@ export class Session {
     }
   }
 
+  // The agent to use for a job meant for requested: itself, unless it cannot work this run, then the first that can.
+  available(requested) {
+    if (!this.unavailable.has(requested)) return requested;
+    return this.agents.find((a) => !this.unavailable.has(a)) || null;
+  }
+
+  // One job, by the agent asked for or, when that one cannot work, by another. sessionId continues a conversation
+  // that sessionAgent started; another agent cannot continue it, so it gets freshPrompt, which carries the context.
+  // The result says which agent did the job (agent), any hand-overs on the way (handoffs), and, on error, what kind
+  // of failure it was (failure; see failures.js).
+  async call(requested, { tag, prompt, freshPrompt = null, sessionId = null, sessionAgent = null, ...rest }) {
+    const handoffs = [];
+    let agent = this.available(requested);
+    if (agent !== requested) {
+      const why = this.unavailable.get(requested);
+      if (!agent) return { error: why.detail, failure: why, agent: requested, handoffs, text: '', sessionId: null, usage: { input: 0, cached: 0, output: 0 } };
+      log(`   note: ${why.message}, so ${agent} does this job`);
+      handoffs.push({ ...why, to: agent });
+    }
+    let retriedBusy = false;
+    for (;;) {
+      const resume = Boolean(sessionId) && (sessionAgent || requested) === agent;
+      const result = await this.attempt(agent, { tag, prompt: resume || !freshPrompt ? prompt : freshPrompt, sessionId: resume ? sessionId : null, ...rest });
+      result.agent = agent;
+      result.handoffs = handoffs;
+      if (!result.error) return result;
+      const failure = classify(agent, result.error);
+      result.failure = failure;
+      if (failure.kind === 'busy' && !retriedBusy) {
+        retriedBusy = true;
+        log(`   note: ${failure.message}; trying again in ${Math.round(this.busyWaitMs / 1000)}s`);
+        await this.pause(this.busyWaitMs);
+        continue;
+      }
+      if (!HAND_OVER.has(failure.kind) && failure.kind !== 'busy') return result;
+      this.unavailable.set(agent, failure);
+      const next = this.available(requested);
+      if (!next) return result;
+      log(`   note: ${failure.message}, so ${next} takes over this job`);
+      handoffs.push({ ...failure, to: next });
+      this.handoffs.push({ tag, from: agent, to: next, kind: failure.kind, message: failure.message });
+      agent = next;
+      retriedBusy = false;
+    }
+  }
+
   // tier is how much model the job deserves (see routing.js); --tier pins one for the whole run.
-  async call(agentName, { tag, prompt, cwd, write = false, sessionId = null, tier = 'standard' }) {
+  async attempt(agentName, { tag, prompt, cwd, write = false, sessionId = null, tier = 'standard' }) {
     const adapter = ADAPTERS[agentName];
     if (!adapter) throw new Error(`Unknown agent "${agentName}". Known: ${Object.keys(ADAPTERS).join(', ')}`);
     tier = this.tier || tier;

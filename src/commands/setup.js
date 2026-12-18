@@ -94,6 +94,22 @@ const ROLES = {
   auditor: 'Audits the application in orch secure',
 };
 
+// Which job size (and so which of the agent's models) each job gets; routing.js makes these choices per call.
+const SIZES = {
+  builder: 'light or standard; one size up after a failed round',
+  verifier: 'standard, heavy for risky or large changes',
+  designer: 'standard; one size up after a failed round',
+  critic: 'standard, heavy for risky or large changes',
+  auditor: 'heavy',
+};
+const SAME_AGENT = 'one size above the writer, since it is the same agent';
+const lensSize = (lens) => (lens === 'simplicity' ? 'light' : lens === 'security' || lens === 'correctness' ? 'standard, heavy for risky or large changes' : 'standard');
+// The verifier and critic read work their own agent wrote when there is one agent: they get a bigger model.
+function sizeOf(role, cfg) {
+  const writer = { verifier: cfg.builder, critic: cfg.designer }[role];
+  return writer && cfg[role] === writer ? `${SIZES[role]}; ${SAME_AGENT}` : SIZES[role];
+}
+
 // What doctor prints, as data for the dashboard: each agent, whether it is installed, its jobs and its models per tier.
 // root is null outside a repository: then only installation is known.
 export function agentSetup(root) {
@@ -107,13 +123,13 @@ export function agentSetup(root) {
       setup.error = e.message;
     }
   }
-  if (cfg) Object.assign(setup, { style: cfg.style, design: cfg.design, checks: cfg.checks, lean: cfg.lean });
+  if (cfg) Object.assign(setup, { style: cfg.style, design: cfg.design, checks: cfg.checks, lean: cfg.lean, notes: cfg.notes, single: cfg.installed.length === 1 });
   const fallbacks = defaultModels();
   for (const name of Object.keys(ADAPTERS)) {
     const roles = [];
     if (cfg) {
-      for (const role of Object.keys(ROLES)) if (cfg[role] === name) roles.push({ role, detail: ROLES[role] });
-      for (const r of cfg.reviewers) if (r.agent === name) roles.push({ role: `${r.lens} reviewer`, detail: `Reviews changes for ${r.lens} in orch review` });
+      for (const role of Object.keys(ROLES)) if (cfg[role] === name) roles.push({ role, detail: ROLES[role], size: sizeOf(role, cfg) });
+      for (const r of cfg.reviewers) if (r.agent === name) roles.push({ role: `${r.lens} reviewer`, detail: `Reviews changes for ${r.lens} in orch review`, size: lensSize(r.lens) });
     }
     const tiers = TIERS.map((tier) => ({
       tier,
@@ -136,6 +152,11 @@ export async function doctor() {
     console.log(`  designer  ${cfg.designer}\n  critic    ${cfg.critic}\n  style     ${cfg.style || 'not chosen: you will be asked (set one with "orch style")'}\n  design pass after build: ${cfg.design ? 'on, when interface files change' : 'off (use --design, or set "design": true)'}`);
     console.log(`  checks    ${cfg.checks.length ? cfg.checks.join(' | ') : 'none configured'}`);
     console.log(`  reviewers ${cfg.reviewers.map((r) => `${r.lens}:${r.agent}`).join('  ')}`);
+    for (const note of cfg.notes) console.log(`  note      ${note}`);
+    if (cfg.installed.length === 1) console.log(`\n  One agent installed: ${cfg.installed[0]} does every job, and each job gets the model its size calls for.`);
+    console.log('\n  job sizes:');
+    for (const role of Object.keys(ROLES)) console.log(`    ${role.padEnd(12)} ${sizeOf(role, cfg)}`);
+    for (const r of cfg.reviewers) console.log(`    ${r.lens.padEnd(12)} ${lensSize(r.lens)}`);
     const used = [...new Set([cfg.builder, cfg.verifier, cfg.designer, cfg.critic, cfg.auditor, ...cfg.reviewers.map((r) => r.agent)])];
     console.log('\n  model/effort by job size (light = small low-risk edits, standard = most work, heavy = risky code, audits, failed rounds):');
     for (const a of used) {

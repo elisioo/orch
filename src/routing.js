@@ -50,3 +50,10 @@ export function lensTier(lens, change) {
 export function escalate(tier, source, checkFailures) {
   return source === 'reader' || checkFailures > 1 ? up(tier) : tier;
 }
+
+// One agent checking its own work: the review goes to a bigger model than the one that wrote the change,
+// so a second opinion is not the same model agreeing with itself. Different agents keep the review's own tier.
+export function reviewTier(readerTier, writerTier, sameAgent) {
+  if (!sameAgent || TIERS.indexOf(readerTier) > TIERS.indexOf(writerTier)) return readerTier;
+  return up(writerTier);
+}

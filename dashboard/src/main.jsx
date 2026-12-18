@@ -25,7 +25,8 @@ import {
   History,
   LayoutDashboard,
   MessagesSquare,
-  PiggyBank,
+  Database,
+  FlaskConical,
   Moon,
   RefreshCw,
   Search,
@@ -368,44 +369,63 @@ function EmptyRunsState({ onRefresh, isRefreshing, scope }) {
   );
 }
 
-// Saved tokens are input the agents read back from their prompt cache instead of processing again.
-function SavingsCard({ total }) {
-  const saved = Math.min(total.cached, total.input);
-  const fresh = total.tokens - saved;
-  const less = total.tokens ? Math.round((saved / total.tokens) * 100) : 0;
+// Cache reads are input the agent read back from its own prompt cache. Agents do this with or without orch, and
+// the reads are still charged, at a reduced rate, so they are not orch's saving. orch's own saving needs the same
+// task run without orch, which only the benchmark does (src/benchmark.js).
+function CacheCard({ total, benchmark }) {
+  const cached = Math.min(total.cached, total.input);
+  const fresh = total.tokens - cached;
+  const share = total.tokens ? Math.round((cached / total.tokens) * 100) : 0;
   return (
-    <section
-      aria-label="Tokens saved"
-      className="flex flex-col gap-4 rounded-xl border border-success bg-success/40 p-5 sm:p-6"
-    >
+    <section aria-label="Tokens and the agents' cache" className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 sm:p-6">
       <div className="flex items-center gap-3">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-success text-success-foreground">
-          <PiggyBank aria-hidden="true" />
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Database aria-hidden="true" />
         </span>
         <div>
-          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            Tokens saved
-          </p>
+          <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Read from cache</p>
           <p className="text-3xl font-semibold tracking-tight text-foreground tabular-nums">
-            {number.format(saved)}
-            <span className="ml-2 text-base font-medium text-muted-foreground">{less}% less</span>
+            {number.format(cached)}
+            <span className="ml-2 text-base font-medium text-muted-foreground">{share}% of all tokens</span>
           </p>
         </div>
       </div>
-      <dl className="grid grid-cols-1 gap-3 border-t border-success pt-4 text-sm md:grid-cols-3">
+      <p className="text-sm text-muted-foreground">
+        The agents read these back from their own prompt cache. They do that with or without orch, and cache reads are still charged at a reduced
+        rate, so this is not orch's saving.
+      </p>
+      <dl className="grid grid-cols-1 gap-3 border-t border-border pt-4 text-sm md:grid-cols-3">
         <div>
-          <dt className="text-xs text-muted-foreground">Without the cache</dt>
+          <dt className="text-xs text-muted-foreground">All tokens</dt>
           <dd className="font-medium text-foreground tabular-nums">{number.format(total.tokens)} tokens</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Actually processed</dt>
+          <dt className="text-xs text-muted-foreground">New tokens</dt>
           <dd className="font-medium text-foreground tabular-nums">{number.format(fresh)} tokens</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Read back from cache</dt>
-          <dd className="font-medium text-foreground tabular-nums">{number.format(saved)} tokens</dd>
+          <dt className="text-xs text-muted-foreground">Read from cache</dt>
+          <dd className="font-medium text-foreground tabular-nums">{number.format(cached)} tokens</dd>
         </div>
       </dl>
+      <div className="flex items-start gap-3 rounded-lg border border-success bg-success/40 p-3 text-sm">
+        <FlaskConical className="mt-0.5 size-4 shrink-0 text-success-foreground" aria-hidden="true" />
+        {benchmark ? (
+          <p className="text-foreground">
+            <span className="font-semibold">orch's own saving, measured: </span>
+            on {benchmark.tasks} task{benchmark.tasks === 1 ? "" : "s"} run both ways{benchmark.ranAt ? ` (${new Date(benchmark.ranAt).toLocaleDateString()})` : ""}, orch build used{" "}
+            <span className="font-semibold text-success-foreground">{benchmark.fewer.tokens}% fewer tokens</span> than plain Codex ({number.format(benchmark.orch.tokens)} vs{" "}
+            {number.format(benchmark.plain.tokens)}) and {benchmark.fewer.fresh}% fewer new tokens
+            {benchmark.testsPass ? ", with the tests passing both ways." : ". Some runs failed their tests, so read this with care."}{" "}
+            <span className="text-muted-foreground">Your runs above cannot show this: it needs the same task run without orch.</span>
+          </p>
+        ) : (
+          <p className="text-foreground">
+            <span className="font-semibold">orch's own saving</span> is measured by running the same tasks with and without it:{" "}
+            <code className="font-mono text-xs">node bench/compare.js</code>. Your runs above cannot show it on their own.
+          </p>
+        )}
+      </div>
     </section>
   );
 }
@@ -1235,7 +1255,7 @@ function RecentRunsCard({ runs, showProject }) {
                   align="right"
                 />
                 <SortHead
-                  label="Tokens saved"
+                  label="From cache"
                   field="cached"
                   sort={sort}
                   onSort={toggleSort}
@@ -1321,11 +1341,11 @@ function RecentRunsCard({ runs, showProject }) {
                     <TableCell className="text-right">
                       {formatCost(run.cost)}
                     </TableCell>
-                    <TableCell className="text-right font-medium text-success-foreground">
+                    <TableCell className="text-right">
                       {number.format(Math.min(run.cached, run.input))}
                       {run.tokens > 0 && (
                         <span className="block text-[11px] font-normal text-muted-foreground">
-                          {Math.round((Math.min(run.cached, run.input) / run.tokens) * 100)}% less
+                          {Math.round((Math.min(run.cached, run.input) / run.tokens) * 100)}% of its tokens
                         </span>
                       )}
                     </TableCell>
@@ -1441,7 +1461,9 @@ function ProjectsCard({ projects, total }) {
 }
 
 function AgentSetupCard({ setup }) {
+  const [dismissedWarning, setDismissedWarning] = useState(null);
   if (!setup) return null;
+  const warningKey = JSON.stringify([setup.repo?.path, setup.notes]);
   return (
     <Card>
       <CardHeader>
@@ -1473,6 +1495,34 @@ function AgentSetupCard({ setup }) {
             <AlertTriangle aria-hidden="true" />
             <AlertTitle>Could not read this repository's orch setup</AlertTitle>
             <AlertDescription>{setup.error}</AlertDescription>
+          </Alert>
+        )}
+        {setup.single && (
+          <Alert className="border-border bg-muted/40">
+            <CircleCheck aria-hidden="true" />
+            <AlertTitle>One agent does every job</AlertTitle>
+            <AlertDescription>
+              Only {AGENT_META[setup.agents.find((a) => a.installed)?.name]?.label || "one agent"} is installed, so it builds, reviews, designs and audits. Each job still gets the model
+              its size calls for, and a review of its own work goes to a bigger model than the one that wrote it.
+            </AlertDescription>
+          </Alert>
+        )}
+        {setup.notes?.length > 0 && dismissedWarning !== warningKey && (
+          <Alert variant="warning" className="border-warning bg-warning pr-14 text-warning-foreground">
+            <AlertTriangle aria-hidden="true" />
+            <AlertTitle>Some saved jobs moved to an installed agent</AlertTitle>
+            <AlertDescription>
+              <ul className="list-disc pl-4">
+                {setup.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+            <Button type="button" variant="ghost" size="icon" aria-label="Dismiss job reassignment warning"
+              className="absolute top-1 right-1 text-warning-foreground hover:bg-warning-foreground/10 hover:text-warning-foreground"
+              onClick={() => setDismissedWarning(warningKey)}>
+              <X aria-hidden="true" />
+            </Button>
           </Alert>
         )}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -1524,6 +1574,11 @@ function AgentSetupCard({ setup }) {
                           <span className="block text-xs text-muted-foreground">
                             {r.detail}
                           </span>
+                          {r.size && (
+                            <span className="block text-xs text-muted-foreground">
+                              <span className="font-medium text-foreground">Size:</span> {r.size}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -1622,7 +1677,7 @@ const SWITCH_SETTINGS = [
 ];
 const TIER_LABEL = { light: "Light jobs", standard: "Standard jobs", heavy: "Heavy jobs" };
 
-function ConfigView({ repo, onSetup }) {
+function ConfigView({ repo, setup, onSetup }) {
   const [state, setState] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(null);
@@ -1697,6 +1752,8 @@ function ConfigView({ repo, onSetup }) {
 
   const { config, styles, defaults } = state;
   const busy = saving !== null;
+  const installedAgents = (setup?.agents || []).filter((agent) => agent.installed);
+  const selectedAgents = installedAgents.map((agent) => agent.name).filter((name) => !config.agents || config.agents.includes(name));
 
   return (
     <>
@@ -1714,6 +1771,30 @@ function ConfigView({ repo, onSetup }) {
           {status.text}
         </p>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Agents</CardTitle>
+          <CardDescription>Choose which installed agents can run jobs in this repository. Select one to give it every job.</CardDescription>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <fieldset className="flex flex-wrap gap-3">
+            <legend className="sr-only">Agents for this repository</legend>
+            {installedAgents.map(({ name }) => {
+              const checked = selectedAgents.includes(name);
+              return (
+                <label key={name} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 text-sm has-checked:border-primary has-checked:bg-accent">
+                  <input type="checkbox" checked={checked} disabled={busy || (checked && selectedAgents.length === 1)}
+                    onChange={() => save({ agents: checked ? selectedAgents.filter((agent) => agent !== name) : [...selectedAgents, name] }, "agents")}
+                    className="size-4 accent-[var(--primary)]" />
+                  {AGENT_META[name]?.label || name}
+                </label>
+              );
+            })}
+            {!installedAgents.length && <p className="text-sm text-muted-foreground">Install an agent CLI to select it here.</p>}
+          </fieldset>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -2076,7 +2157,7 @@ function App() {
   const onSetup = useCallback((setup) => setInfo((i) => ({ ...i, setup })), []);
 
   function renderView() {
-    if (activeView === "config") return <ConfigView repo={info?.repo} onSetup={onSetup} />;
+    if (activeView === "config") return <ConfigView repo={info?.repo} setup={info?.setup} onSetup={onSetup} />;
     if (activeView === "chat") return <ChatView repo={info?.repo} />;
     if (activeView === "docs") return <DocsView />;
     if (activeView === "agents")
@@ -2119,7 +2200,7 @@ function App() {
           </Alert>
         )}
         <SummaryStrip data={data} />
-        <SavingsCard total={data.total} />
+        <CacheCard total={data.total} benchmark={info?.benchmark} />
         <SavingsChartCard days={data.days} />
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
           <UsageOverTimeCard

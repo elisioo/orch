@@ -47,6 +47,12 @@ export async function contextPack(root, task, { explicit = [], budget = 20_000 }
   const all = listed.stdout.split('\n').map((f) => f.trim()).filter((f) => f && !SKIP.test(f) && !isSensitivePath(f));
   if (!all.length) return { text: '', files: [] };
 
+  const named = explicit.map((file) => file.replace(/\\/g, '/').replace(/^\.\//, ''));
+  if (named.length && named.every((file) => all.includes(file))) {
+    const files = withTests([...new Set(named)], all);
+    return packFiles(root, files, files, budget, 'Files selected for this task');
+  }
+
   const score = new Map();
   const bump = (file, by) => all.includes(file) && score.set(file, (score.get(file) || 0) + by);
   for (const file of explicit) bump(file.replace(/\\/g, '/'), 100);
@@ -61,10 +67,14 @@ export async function contextPack(root, task, { explicit = [], budget = 20_000 }
   }
 
   const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([file]) => file);
+  return packFiles(root, withTests(ranked.slice(0, 8), all), all, budget, 'Files in this repository (already listed for you)');
+}
+
+function packFiles(root, candidates, listed, budget, heading) {
   const chosen = [];
   const blocks = [];
   let used = 0;
-  for (const file of withTests(ranked.slice(0, 8), all)) {
+  for (const file of candidates) {
     let body;
     try {
       body = fs.readFileSync(path.join(root, file), 'utf8');
@@ -77,9 +87,9 @@ export async function contextPack(root, task, { explicit = [], budget = 20_000 }
     blocks.push(`--- ${file}\n${body}`);
   }
 
-  const tree = all.length > MAX_TREE ? `${all.slice(0, MAX_TREE).join('\n')}\n(${all.length - MAX_TREE} more files not listed)` : all.join('\n');
+  const tree = listed.length > MAX_TREE ? `${listed.slice(0, MAX_TREE).join('\n')}\n(${listed.length - MAX_TREE} more files not listed)` : listed.join('\n');
   const text = [
-    `Files in this repository (already listed for you):\n${tree}`,
+    `${heading}:\n${tree}`,
     blocks.length
       ? `Current contents of the files this request most likely touches. They are already read for you: do not open them again. Open another file only if you find you need it.\n${blocks.join('\n')}`
       : '',

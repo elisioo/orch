@@ -108,7 +108,7 @@ export class Chats {
     } else {
       chat = { id: randomUUID(), title: (prompt || `orch ${command}`).slice(0, 80), project, projectName: known.name, createdAt: now, turns: [] };
     }
-    const turn = { tag: `${chat.id}-t${chat.turns.length + 1}`, command, prompt, options: used, startedAt: now, endedAt: null, status: 'running', code: null, log: [], report: '' };
+    const turn = { tag: `${chat.id}-t${chat.turns.length + 1}`, command, prompt, options: used, startedAt: now, endedAt: null, status: 'running', code: null, log: [], at: [], report: '' };
     chat.turns.push(turn);
     chat.updatedAt = now;
     this.write(chat);
@@ -136,7 +136,10 @@ export class Chats {
       stream.on('end', () => rest && onLine(rest));
     };
     lines(child.stderr, (line) => {
-      if (turn.log.length < MAX_LOG) turn.log.push(line);
+      if (turn.log.length < MAX_LOG) {
+        turn.log.push(line);
+        turn.at.push(Date.now() - Date.parse(turn.startedAt)); // when it arrived, so each step can show how long it took
+      }
       save();
     });
     lines(child.stdout, (line) => {
@@ -179,6 +182,8 @@ export class Chats {
       all.push(...run.calls);
       turn.usage = summary(run.calls);
       turn.progress = progress(turn.log, turn.status === 'running');
+      const elapsed = (turn.endedAt ? Date.parse(turn.endedAt) : Date.now()) - Date.parse(turn.startedAt);
+      turn.workflow = workflow(turn.command, turn.log, turn.status, { at: turn.at, end: elapsed });
       if (turn.status !== 'running') turn.outcome = outcomeOf(turn, run.outcome);
     }
     chat.usage = summary(all);
@@ -261,4 +266,158 @@ export function progress(log, running) {
     if (last.steps.length) last.steps.at(-1).status = 'running';
   }
   return groups;
+}
+
+// The run as a diagram: the steps orch takes for this command, each idle, active, done, error or skipped, with a line
+// on what it is doing. Built from the same progress lines as above, so it moves while the run works.
+// Loop commands (build, design, and the fixes in secure) go: files up front, write, checks, review, and back to write
+// when checks fail or the review blocks.
+const AGENT = /^(codex|claude|agy)\b/;
+
+export function workflow(command, log, status, timing = {}) {
+  const running = status === 'running';
+  const nodes = [];
+  const node = (id, kind, title, detail = '') => {
+    const n = { id, kind, title, detail, state: 'idle', lines: [], spent: 0, since: null };
+    nodes.push(n);
+    return n;
+  };
+  const byId = (id) => nodes.find((n) => n.id === id);
+  let active = null;
+  let last = null; // the step the latest line was about; lines nothing else claims go to it
+  let now = 0; // when the line being read arrived, in ms from the start of the run
+  // A step's time is only while it works: the builder's second round adds to its time, the gap between rounds does not.
+  const stop = (n) => {
+    if (n.since !== null) n.spent += now - n.since;
+    n.since = null;
+  };
+  const activate = (n, detail) => {
+    last = n;
+    if (active && active !== n && active.state === 'active') stop(active);
+    if (active && active !== n && active.state === 'active') active.state = 'done';
+    if (n.state !== 'active') n.since = now;
+    n.state = 'active';
+    if (detail !== undefined) n.detail = detail;
+    // Which agent does this step, so the diagram can show it: "codex (gpt-6.2-sol) builds" -> codex.
+    const agent = n.detail.match(/\b(codex|claude|agy)\b/i);
+    if (agent) n.agent = agent[1].toLowerCase();
+    active = n;
+  };
+  const finish = (n, state = 'done', detail) => {
+    last = n;
+    stop(n);
+    n.state = state;
+    if (detail !== undefined) n.detail = detail;
+    if (active === n) active = null;
+  };
+  let round = 0;
+  let loops = 0;
+  let failedRound = 0;
+  const backFrom = new Set(); // the steps that sent the run back to the builder
+
+  const task = node('task', 'task', 'Your task', `orch ${command}`);
+  task.state = 'done';
+  const loopNodes = (writeTitle, readTitle) => {
+    if (!byId('write')) {
+      node('write', 'write', writeTitle);
+      node('checks', 'checks', 'Checks');
+      node('read', 'read', readTitle);
+    }
+  };
+
+  if (command === 'review') {
+    node('diff', 'files', 'Changes');
+  } else if (command === 'secure') {
+    node('guard', 'guard', 'Secrets guard', 'no agent');
+    node('deps', 'deps', 'Dependencies', 'npm audit, no agent');
+    node('audit', 'read', 'Security audit');
+  } else {
+    node('files', 'files', 'Files up front', 'orch picks the likely files');
+    loopNodes(command === 'design' ? 'Designer' : 'Builder', command === 'design' ? 'Critic' : 'Review');
+  }
+
+  for (const [i, raw] of log.entries()) {
+    const text = raw.trim();
+    if (!text) continue;
+    now = timing.at?.[i] ?? 0;
+    const owner = () => last || task;
+    const indented = /^\s/.test(raw);
+    let m;
+    if (indented && (m = text.match(/^note: .+, so (codex|claude|agy) (?:takes over|does) this job/))) {
+      const step = active || owner();
+      step.agent = m[1];
+      if (step.detail) step.detail = step.detail.replace(/\b(?:codex|claude|agy)(?:\s*\([^)]*\))?/i, m[1]);
+    } else if (!indented && (m = text.match(/^context: handed the builder (\d+) file/))) {
+      finish(byId('files'), 'done', `${m[1]} file${m[1] === '1' ? '' : 's'} handed to the builder`);
+    } else if (!indented && (m = text.match(/^reviewing (\d+) file/))) {
+      finish(byId('diff'), 'done', `${m[1]} changed file${m[1] === '1' ? '' : 's'}`);
+    } else if (command === 'review' && indented && (m = text.match(/^(\w+): (.+)$/)) && !byId(`lens-${m[1]}`)) {
+      activate(node(`lens-${m[1]}`, 'read', `${m[1][0].toUpperCase()}${m[1].slice(1)} reviewer`, m[2]));
+      active = null;
+    } else if (command === 'review' && indented && (m = text.match(/^(\w+) done/)) && byId(`lens-${m[1]}`)) {
+      finish(byId(`lens-${m[1]}`), 'done', `${byId(`lens-${m[1]}`).detail}, done`);
+    } else if (command === 'secure' && !indented && text.startsWith('guard:')) {
+      activate(byId('guard'), 'checking .gitignore, tracked files and secrets');
+    } else if (command === 'secure' && !indented && text.startsWith('dependencies:')) {
+      activate(byId('deps'));
+    } else if (indented && active && ['guard', 'deps'].includes(active.id)) {
+      active.detail = text;
+    } else if (command === 'secure' && !indented && (m = text.match(/^audit: (.+)$/))) {
+      activate(byId('audit'), m[1]);
+    } else if (indented && (m = text.match(/^(\d+) exploitable, (\d+) hardening/))) {
+      finish(byId('audit'), Number(m[1]) ? 'error' : 'done', `${m[1]} exploitable, ${m[2]} hardening`);
+    } else if (!indented && (m = text.match(/^(\S+) round (\d+): (.+)$/))) {
+      if (m[1] === 'secure') loopNodes('Fixer', 'Re-audit');
+      if (m[1] === 'design' && byId('write')?.title === 'Builder') byId('write').title = 'Designer';
+      round = Number(m[2]);
+      if (round > 1) loops++;
+      const files = byId('files');
+      if (files && files.state === 'idle') finish(files, 'done', 'none needed');
+      for (const id of ['checks', 'read']) {
+        if (round > 1 && byId(id).state === 'error') backFrom.add(id);
+        if (round > 1) byId(id).state = 'idle';
+      }
+      activate(byId('write'), `Round ${round}: ${m[3]}`);
+    } else if (indented && byId('write')) {
+      if ((m = text.match(/^(\d+) file\(s\) changed/))) finish(byId('write'), 'done', `Round ${round}: ${m[1]} file${m[1] === '1' ? '' : 's'} changed`);
+      else if (text === 'checks:') activate(byId('checks'), 'running your checks');
+      else if ((m = text.match(/^(pass|FAIL)\s+(.+)$/))) {
+        const checks = byId('checks');
+        if (m[1] === 'FAIL') failedRound = round;
+        if (failedRound === round) finish(checks, 'error', `failed: ${m[2]}, back to the ${byId('write').title.toLowerCase()}`);
+        else activate(checks, `passed: ${m[2]}`);
+      } else if ((m = text.match(/^agent review skipped: (.+)$/))) {
+        if (byId('checks').state === 'active') finish(byId('checks'), 'done');
+        finish(byId('read'), 'skipped', `skipped: ${m[1]}`);
+      } else if (AGENT.test(text)) {
+        if (byId('checks').state === 'active') finish(byId('checks'), 'done');
+        activate(byId('read'), text);
+      } else if ((m = text.match(/^(\d+) blocking issue/))) {
+        finish(byId('read'), Number(m[1]) ? 'error' : 'done', Number(m[1]) ? `${m[1]} blocking issue${m[1] === '1' ? '' : 's'}, back to the ${byId('write').title.toLowerCase()}` : 'approved');
+      }
+    }
+    owner().lines.push(text);
+  }
+
+  if (timing.end !== undefined) now = timing.end;
+  const result = node('result', 'result', 'Result');
+  if (running) {
+    // Between steps: after a failed check or a blocking review the builder is next, otherwise the first step not yet run.
+    if (!active && ['checks', 'read'].some((id) => byId(id)?.state === 'error')) activate(byId('write'), 'getting ready to fix it');
+    if (!active) {
+      const next = nodes.find((n) => n.state === 'idle' && n !== result);
+      if (next) activate(next, next.detail || 'starting');
+    }
+    result.detail = 'waiting';
+  } else {
+    if (active) finish(active, status === 'passed' ? 'done' : 'error');
+    if (status === 'passed') {
+      finish(result, 'done', 'passed');
+      const read = byId('read');
+      if (read && read.state === 'active') read.state = 'done';
+      if (read && read.state === 'idle' && byId('checks')?.state === 'done') finish(read, 'done', read.detail || 'approved');
+    } else finish(result, status === 'stopped' ? 'skipped' : 'error', status === 'stopped' ? 'stopped' : status === 'not passed' ? 'not passed' : 'ended with an error');
+  }
+  const current = nodes.find((n) => n.state === 'active');
+  return { nodes, loops, round, backFrom: [...backFrom], now: current ? `${current.title}: ${current.detail}` : null, timed: Boolean(timing.at?.length), elapsed: timing.end ?? null };
 }

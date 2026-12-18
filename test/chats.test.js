@@ -87,6 +87,8 @@ test('a chat starts orch in the chosen project, keeps its progress and report, a
   assert.equal(saved.turns[0].status, 'passed');
   assert.equal(saved.turns[0].report, 'Result: passed');
   assert.deepEqual(saved.turns[0].log, ['build round 1: codex writes', '   pass  npm test']);
+  assert.equal(saved.turns[0].at.length, 2, 'each line keeps when it arrived');
+  assert.ok(saved.turns[0].at.every((ms) => Number.isFinite(ms) && ms >= 0));
   assert.equal(saved.turns[0].progress[0].steps[0].title, 'npm test');
 
   // The next prompt in the same chat is a second turn with its own tag; a stopped run is saved as stopped.
@@ -213,6 +215,13 @@ test('a folder chosen in the dialog adds its repository as a project; a folder o
   await assert.rejects(addProject(plain, home), /not inside a git repository/);
 
   assert.equal(await pickFolder('win32', async () => ({ code: 0, stdout: '', stderr: '' })), null);
+  // Windows: the Explorer-style picker, owned by the browser window so it opens on top of it.
+  // The old Browse For Folder tree opened slowly and could land behind the browser.
+  let script = '';
+  assert.equal(await pickFolder('win32', async (cmd, args) => ((script = args.at(-1)), { code: 0, stdout: 'D:\\shop\\', stderr: '' })), 'D:\\shop');
+  assert.match(script, /IFileOpenDialog/);
+  assert.match(script, /Show\(GetForegroundWindow\(\)\)/);
+  assert.doesNotMatch(script, /FolderBrowserDialog/);
   assert.equal(await pickFolder('darwin', async () => ({ code: 0, stdout: '/Users/me/shop/\n', stderr: '' })), '/Users/me/shop');
   await assert.rejects(pickFolder('linux', async () => ({ code: 127, stdout: '', stderr: '' })), /zenity is not available/);
   await assert.rejects(pickFolder('aix'), /no folder dialog/);

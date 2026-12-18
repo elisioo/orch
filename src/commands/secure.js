@@ -6,6 +6,7 @@ import { git, ignoreOrchDir, repoRoot, snapshot } from '../git.js';
 import { clean, describe, ensureIgnored, scan } from '../guard.js';
 import { finish, runLoop } from '../loop.js';
 import { runShell } from '../proc.js';
+import { explain } from '../failures.js';
 import { auditPrompt, formatIssues, parseVerdict, reauditPrompt, secureFixPrompt, fixPrompt } from '../prompts.js';
 import { log, stamp } from '../util.js';
 
@@ -62,7 +63,8 @@ export async function secure(flags) {
   const root = await repoRoot(process.cwd());
   const cfg = loadConfig(root, flags);
   await ignoreOrchDir(root);
-  const session = new Session({ command: 'secure', repo: root, runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
+  for (const note of cfg.notes) log(`note: ${note}`);
+  const session = new Session({ command: 'secure', repo: root, runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean, agents: cfg.agents });
 
   log('guard: checking .gitignore, tracked files and secrets (no agent)');
   const added = await ensureIgnored(root);
@@ -78,18 +80,19 @@ export async function secure(flags) {
   log(`\naudit: ${session.label(cfg.auditor, 'heavy')} looks for loopholes`);
   const base = await snapshot(root);
   const audit = await session.call(cfg.auditor, { tag: 'audit', prompt: auditPrompt(guardText, deps), cwd: root, tier: 'heavy' });
-  if (audit.error) throw new Error(`${cfg.auditor} failed: ${audit.error}`);
-  if ((await snapshot(root)) !== base) throw new Error(`${cfg.auditor} edited files during a read-only audit. Check "git diff".`);
+  if (audit.error) throw new Error(`The security audit did not run: ${explain(audit.failure, audit.handoffs)}\n${audit.failure.advice}`);
+  if ((await snapshot(root)) !== base) throw new Error(`${audit.agent} edited files during a read-only audit. Check "git diff".`);
+  const auditor = audit.agent;
   const verdict = parseVerdict(audit.text);
-  if (!verdict) throw new Error(`${cfg.auditor} gave no readable verdict. Its reply is in ${path.relative(root, session.runDir)}`);
+  if (!verdict) throw new Error(`${auditor} gave no readable verdict. Its reply is in ${path.relative(root, session.runDir)}`);
   const minor = verdict.issues.filter((i) => !verdict.blockers.includes(i));
   log(`   ${verdict.blockers.length} exploitable, ${minor.length} hardening`);
 
   const preface = ['SECURITY AUDIT', ''];
   if (guardText) preface.push(guardText);
-  if (verdict.blockers.length) preface.push(`Exploitable problems found by ${cfg.auditor}:\n${formatIssues(verdict.blockers)}`, '');
+  if (verdict.blockers.length) preface.push(`Exploitable problems found by ${auditor}:\n${formatIssues(verdict.blockers)}`, '');
   if (minor.length) preface.push(`Hardening suggestions (not fixed automatically):\n${formatIssues(minor)}`, '');
-  if (!verdict.blockers.length && !guardText) preface.push(`${cfg.auditor} found nothing exploitable.`, '');
+  if (!verdict.blockers.length && !guardText) preface.push(`${auditor} found nothing exploitable.`, '');
 
   const stages = [];
   if (verdict.blockers.length && !flags['no-fix']) {
