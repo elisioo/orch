@@ -1,0 +1,137 @@
+{
+  "ranAt": "2026-12-18T20:29:23.668Z",
+  "results": [
+    {
+      "task": "discount",
+      "prompt": "Add discount codes: applyDiscount(cart, code) in src/pricing.js. SAVE10 takes 10% off the subtotal, FREESHIP makes shipping free, and an unknown code throws. total(cart) must include the discount. Add tests.",
+      "orch": {
+        "usage": {
+          "calls": 1,
+          "input": 42519,
+          "cached": 35213,
+          "output": 547
+        },
+        "byAgent": {
+          "codex": {
+            "calls": 1,
+            "input": 42519,
+            "cached": 35213,
+            "output": 547
+          }
+        },
+        "exit": 0,
+        "seconds": 46,
+        "testsPass": true,
+        "changedFiles": 3
+      },
+      "plain": {
+        "usage": {
+          "calls": 1,
+          "input": 137910,
+          "cached": 113491,
+          "output": 870
+        },
+        "byAgent": {
+          "codex": {
+            "calls": 1,
+            "input": 137910,
+            "cached": 113491,
+            "output": 870
+          }
+        },
+        "exit": 0,
+        "seconds": 73,
+        "testsPass": true,
+        "changedFiles": 2
+      }
+    },
+    {
+      "task": "price-format",
+      "prompt": "formatPrice in src/format.js is wrong: 4.5 shows as \"$4.5\" instead of \"$4.50\", 0.1 + 0.2 shows many decimals, and negative amounts lose their minus sign (it should be \"-$3.00\"). Fix it and add tests.",
+      "orch": {
+        "usage": {
+          "calls": 1,
+          "input": 40821,
+          "cached": 34471,
+          "output": 340
+        },
+        "byAgent": {
+          "codex": {
+            "calls": 1,
+            "input": 40821,
+            "cached": 34471,
+            "output": 340
+          }
+        },
+        "exit": 0,
+        "seconds": 26,
+        "testsPass": true,
+        "changedFiles": 3
+      },
+      "plain": {
+        "usage": {
+          "calls": 1,
+          "input": 123965,
+          "cached": 116841,
+          "output": 470
+        },
+        "byAgent": {
+          "codex": {
+            "calls": 1,
+            "input": 123965,
+            "cached": 116841,
+            "output": 470
+          }
+        },
+        "exit": 0,
+        "seconds": 39,
+        "testsPass": true,
+        "changedFiles": 2
+      }
+    },
+    {
+      "task": "rename",
+      "prompt": "Rename getUser to findUser everywhere, including the tests.",
+      "orch": {
+        "usage": {
+          "calls": 1,
+          "input": 54071,
+          "cached": 50085,
+          "output": 270
+        },
+        "byAgent": {
+          "codex": {
+            "calls": 1,
+            "input": 54071,
+            "cached": 50085,
+            "output": 270
+          }
+        },
+        "exit": 0,
+        "seconds": 24,
+        "testsPass": true,
+        "changedFiles": 3
+      },
+      "plain": {
+        "usage": {
+          "calls": 1,
+          "input": 102160,
+          "cached": 95355,
+          "output": 409
+        },
+        "byAgent": {
+          "codex": {
+            "calls": 1,
+            "input": 102160,
+            "cached": 95355,
+            "output": 409
+          }
+        },
+        "exit": 0,
+        "seconds": 28,
+        "testsPass": true,
+        "changedFiles": 2
+      }
+    }
+  ]
+}

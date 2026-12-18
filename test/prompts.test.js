@@ -23,7 +23,12 @@ test('task terms prefer identifiers and drop filler words', () => {
   assert.ok(terms.includes('discount'));
   assert.ok(!terms.includes('optional') && !terms.includes('update'));
 });
-import { describeChange, parseVerdict } from '../src/prompts.js';
+import { buildPrompt, describeChange, parseVerdict } from '../src/prompts.js';
+
+test('builder prompt preserves the user request verbatim', () => {
+  const task = 'test this is a test';
+  assert.ok(buildPrompt(task, []).includes(`\n<<<\n${task}\n>>>\n`));
+});
 
 test('sensitive paths are recognised, examples are not', () => {
   for (const f of ['.env', 'apps/web/.env.local', 'certs/server.pem', 'id_rsa', 'config/service-account-prod.json', 'infra/terraform.tfstate']) assert.equal(isSensitivePath(f), true, f);

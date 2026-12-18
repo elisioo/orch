@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
+
 export function log(msg) {
   process.stderr.write(`${msg}\n`);
 }
 
 export function stamp() {
-  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  return new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
 }
 
 export function parseArgs(argv, valueFlags) {

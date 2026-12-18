@@ -17,7 +17,7 @@ async function setup(flags, designing) {
   // Ask before any agent starts, so the question never arrives minutes into a run.
   if (designing || cfg.design) cfg.style = await resolveStyle(cfg);
   await ignoreOrchDir(root);
-  const session = new Session({ runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
+  const session = new Session({ command: designing ? 'design' : 'build', repo: root, runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
   if (!cfg.checks.length) log('note: no checks configured. Add test and lint commands to orch.config.json; they catch problems for free.');
   const dirty = await isDirty(root);
   const ignored = await ensureIgnored(root);

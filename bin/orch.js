@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { build, design } from '../src/commands/build.js';
+import { dashboard } from '../src/commands/dashboard.js';
 import { review } from '../src/commands/review.js';
 import { doctor, init } from '../src/commands/setup.js';
 import { guard, secure } from '../src/commands/secure.js';
@@ -32,6 +33,8 @@ const HELP = `orch: agents write, checks and a different agent verify, you read 
   orch review            Team of reviewers, one area each, over your uncommitted changes.
                             --base <ref>   review everything since a branch or commit instead
   orch init               Create orch.config.json and AGENTS.md in this repository.
+  orch dashboard          Open a local token-usage dashboard for this repository and print its URL.
+                            --all   open on every project orch has run in (works outside a repository too)
   orch doctor             Show which agents are installed and who does what here.
 
 Agents: codex, agy (Antigravity), claude. Run it from inside the repository you are working on.`;
@@ -52,6 +55,7 @@ try {
   else if (command === 'style') code = await setStyle(rest[0]);
   else if (command === 'review') code = await review(flags);
   else if (command === 'init') code = await init();
+  else if (command === 'dashboard') code = await dashboard(flags);
   else if (command === 'doctor') code = await doctor();
   else {
     console.log(HELP);

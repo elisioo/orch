@@ -18,7 +18,7 @@ export function which(name) {
 
 const SAFE_SHELL_ARG = /^[\w.\-:=]+$/;
 
-function killTree(child) {
+export function killTree(child) {
   if (isWin) spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
   else child.kill('SIGKILL');
 }

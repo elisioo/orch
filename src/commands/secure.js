@@ -62,7 +62,7 @@ export async function secure(flags) {
   const root = await repoRoot(process.cwd());
   const cfg = loadConfig(root, flags);
   await ignoreOrchDir(root);
-  const session = new Session({ runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
+  const session = new Session({ command: 'secure', repo: root, runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
 
   log('guard: checking .gitignore, tracked files and secrets (no agent)');
   const added = await ensureIgnored(root);
@@ -122,6 +122,13 @@ export async function secure(flags) {
     );
   }
   const unresolved = (verdict.blockers.length && flags['no-fix']) || !clean(guardNow);
-  const code = finish({ root, session, stages, preface });
+  const found = verdict.blockers.length;
+  const about = `The security audit found ${found} exploitable problem${found === 1 ? '' : 's'}${minor.length ? ` and ${minor.length} hardening suggestion${minor.length === 1 ? '' : 's'}` : ''}.`;
+  const otherwise = !clean(guardNow)
+    ? { done: `${about} Sensitive files or possible secrets are still in the repository.`, next: 'Remove them from git as the report says, rotate any secret that was ever pushed, then commit the .gitignore change.' }
+    : found
+      ? { done: `${about} They were not fixed (--no-fix).`, next: 'Fix them by hand, or run orch secure without --no-fix.' }
+      : { done: about, next: minor.length ? 'Nothing urgent. Read the hardening suggestions in the report and apply the ones that fit.' : 'Nothing to do. Run orch secure again after big changes.' };
+  const code = finish({ root, session, stages, preface, about, otherwise });
   return code || (unresolved ? 1 : 0);
 }

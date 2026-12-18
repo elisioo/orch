@@ -1,0 +1,27 @@
+{
+  "name": "orch-dashboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "components": "shadcn add @coss/alert @coss/badge @coss/button @coss/card @coss/empty @coss/skeleton @coss/table @coss/tabs @coss/switch @coss/label --yes --overwrite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.0.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
+    "lucide-react": "^0.511.0",
+    "radix-ui": "^1.9.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "recharts": "^3.8.0",
+    "tailwind-merge": "^3.3.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "shadcn": "^4.0.0",
+    "tailwindcss": "^4.1.0",
+    "vite": "^6.3.0"
+  }
+}

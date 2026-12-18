@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ADAPTERS, installed } from '../adapters.js';
-import { CONFIG_FILE, detectChecks, loadConfig } from '../config.js';
+import { CONFIG_FILE, defaultModels, detectChecks, loadConfig } from '../config.js';
 import { looksLikeFrontend } from '../design.js';
 import { ignoreOrchDir, repoRoot } from '../git.js';
 import { resolve, TIERS } from '../routing.js';
@@ -84,6 +84,46 @@ export async function init() {
 
   console.log(wrote.length ?`Created:\n${wrote.map((w) => `  ${w}`).join('\n')}` : 'Already set up; nothing changed.');
   return 0;
+}
+
+const ROLES = {
+  builder: 'Writes the code in orch build',
+  verifier: "Reviews the builder's change when it is large, risky or untested",
+  designer: 'Polishes the interface in orch design and build --design',
+  critic: "Critiques the designer's work",
+  auditor: 'Audits the application in orch secure',
+};
+
+// What doctor prints, as data for the dashboard: each agent, whether it is installed, its jobs and its models per tier.
+// root is null outside a repository: then only installation is known.
+export function agentSetup(root) {
+  const have = installed();
+  const setup = { repo: root ? { name: path.basename(root), path: root } : null, error: null, agents: [], style: null, design: false, checks: [], lean: true };
+  let cfg = null;
+  if (root) {
+    try {
+      cfg = loadConfig(root);
+    } catch (e) {
+      setup.error = e.message;
+    }
+  }
+  if (cfg) Object.assign(setup, { style: cfg.style, design: cfg.design, checks: cfg.checks, lean: cfg.lean });
+  const fallbacks = defaultModels();
+  for (const name of Object.keys(ADAPTERS)) {
+    const roles = [];
+    if (cfg) {
+      for (const role of Object.keys(ROLES)) if (cfg[role] === name) roles.push({ role, detail: ROLES[role] });
+      for (const r of cfg.reviewers) if (r.agent === name) roles.push({ role: `${r.lens} reviewer`, detail: `Reviews changes for ${r.lens} in orch review` });
+    }
+    const tiers = TIERS.map((tier) => ({
+      tier,
+      model: resolve('models', name, tier, cfg?.models[name]),
+      fallback: fallbacks[name][tier],
+      effort: resolve('effort', name, tier, cfg?.effort[name]),
+    }));
+    setup.agents.push({ name, installed: have.includes(name), roles, tiers });
+  }
+  return setup;
 }
 
 export async function doctor() {

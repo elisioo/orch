@@ -13,5 +13,23 @@
     "security",
     "simplicity"
   ],
-  "models": {}
+  "models": {
+    "codex": {
+      "light": "gpt-6.2-sol",
+      "standard": "gpt-6.2-sol",
+      "heavy": "gpt-6.3-astra"
+    },
+    "agy": {
+      "light": "gemini-4-hydrogen-medium",
+      "standard": "gemini-4-neon-medium",
+      "heavy": "gemini-4-neon-high"
+    }
+  },
+  "effort": {
+    "codex": {
+      "light": "low",
+      "standard": "high",
+      "heavy": "high"
+    }
+  }
 }

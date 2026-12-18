@@ -1,21 +1,107 @@
-# orch
+<p align="center">
+  <img src="docs/images/logo.png" alt="orch logo" width="128" height="128">
+</p>
 
-A small orchestrator for coding agents. It runs the loop where one agent writes, free automated checks run, and a *different* agent verifies, with problems sent back to the writer until the change passes.
+<h1 align="center">orch</h1>
 
-Works with **Codex** (`codex`), **Antigravity** (`agy`) and **Claude Code** (`claude`). It calls the CLIs you already have installed and logged in; it has no API keys and no dependencies of its own.
+<p align="center">
+  One agent writes the code, your tests check it, a different agent reviews it.<br>
+  orch does the free steps itself, so the agents spend fewer tokens.
+</p>
 
-## Install
+<p align="center">
+  <a href="LICENSE"><img alt="license: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="node 22 or later" src="https://img.shields.io/badge/node-%E2%89%A522-339933">
+  <img alt="works with Codex, Claude Code and Antigravity" src="https://img.shields.io/badge/works%20with-Codex%20%C2%B7%20Claude%20Code%20%C2%B7%20Antigravity-555">
+  <img alt="no dependencies" src="https://img.shields.io/badge/dependencies-none-brightgreen">
+</p>
 
-```powershell
-cd D:\orchestrator
-npm link
+---
+
+## Does it save tokens?
+
+Yes, on the tasks we measured. [bench/compare.js](bench/compare.js) runs the same task twice, on fresh copies of a small shop project: once with plain `codex exec`, once with `orch build`. Both use Codex's default model (`gpt-6.2-astra` here). The plain run is told to run the tests, as you would. Every run in both modes ended with all tests passing.
+
+| Task | Plain Codex | orch build | Fewer tokens |
+|---|---:|---:|---:|
+| Add discount codes, with tests | 138,780 | 43,066 | **69%** |
+| Fix price formatting, with tests | 124,435 | 41,161 | **67%** |
+| Rename a function everywhere | 102,569 | 54,341 | **47%** |
+| **All three** | **365,784** | **138,568** | **62%** |
+
+Counting only the tokens that were not read from the agent's cache, the total went from 40,097 to 18,799 (53% fewer). Raw numbers are in [bench/results/2026-12-19.json](bench/results/2026-12-19.json).
+
+**Why it uses fewer:** an agent re-sends its whole conversation on every step it takes, so cost follows the number of steps. orch takes the free steps itself. It finds and hands over the files the task most likely touches, so the agent doesn't have to search. It also runs your tests itself, so the agent doesn't spend steps running them and reading the output.
+
+**When it uses more:** if checks can't vouch for a change (it is large, touches auth or payments, or has no test), a second agent reviews it, and that costs extra. None of the three tasks above needed a review. `orch review`, `orch secure` and `--design` are extra agent work by design. You pay for them with tokens and get more checking in return.
+
+This is one run per task on one small project, so expect the numbers to vary. To measure on your own machine, run `node bench/compare.js`. It spends real agent tokens, about 500,000 for the three tasks.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A["You: orch build &quot;task&quot;"] --> B["orch picks the likely files<br>(free)"]
+  B --> C["Builder agent<br>writes the change"]
+  C --> D{"Your checks<br>npm test, lint (free)"}
+  D -- fail --> C
+  D -- pass --> E{"Small, tested,<br>not sensitive?"}
+  E -- yes --> F["Done: review skipped"]
+  E -- no --> G["A different agent<br>reviews the diff"]
+  G -- blocking issues --> C
+  G -- approved --> H["Done"]
 ```
 
-That puts `orch` on your PATH. Check what it found:
+1. **Files up front.** orch finds the files your request most likely touches and hands them to the builder with your words, unchanged.
+2. **Build.** The builder agent makes the change. It is told not to run the checks, because orch runs them for free.
+3. **Checks.** Your tests, lint and typecheck run. A failure goes straight back to the builder, with no review tokens spent.
+4. **Review only when needed.** A different agent reviews the diff only when checks can't vouch for it: over 120 changed lines, a sensitive path, no test, or no checks.
+5. **Rounds.** Blocking issues go back to the same builder session. It stops when the change passes or after 3 rounds. Nothing is ever committed for you.
+6. **Right-sized models.** Each call gets the smallest model that fits the job (light, standard or heavy), and moves up only when a round fails.
 
-```powershell
+## The dashboard
+
+`orch dashboard` opens a local page that shows every run's tokens, lets you start runs from a chat, and lets you change models and settings.
+
+<p align="center">
+  <img src="docs/images/overview.png" alt="Overview: total tokens, runs and agent calls, and how much input came from the agents' cache" width="900">
+</p>
+
+**Chat** runs orch from the browser. Pick a project and a command, type the task, and watch each round. When the run ends, a short reply says what was done and what to do next.
+
+<p align="center">
+  <img src="docs/images/chat.png" alt="Chat: a finished orch secure run with the steps it took, a one-line result and the next step" width="900">
+</p>
+
+**Agents** shows which agent CLIs are installed, the job each one does in this project, and the model it gets for each job size.
+
+<p align="center">
+  <img src="docs/images/agents.png" alt="Agents: Codex builds, Antigravity designs, Claude Code verifies, with the model each gets per job size" width="900">
+</p>
+
+## Quick start
+
+orch drives the agent CLIs you already have installed and are signed in to: **Codex** (`codex`), **Antigravity** (`agy`) and **Claude Code** (`claude`). It has no API keys and no dependencies of its own. It needs Node 22 or later.
+
+```sh
+git clone https://github.com/elisioo/orch.git
+cd orch
+npm install --prefix dashboard && npm run build --prefix dashboard
+npm link
 orch doctor
 ```
+
+Then, inside the project you work on:
+
+```sh
+orch init
+orch build "add a password reset endpoint with rate limiting"
+orch dashboard
+```
+
+---
+
+# Reference
 
 ## Use it in a project
 
@@ -115,19 +201,46 @@ Exit code is `0` for passed, `1` for not passed, `2` for a usage or setup error,
 
 ## Token use
 
-An agent re-sends its whole conversation on every step it takes, so cost follows the number of steps, not the size of the change. The orchestrator saves tokens by doing the free steps itself. Measured on one small task (add discount codes to a cart function, 2 files, tests passing each time), Codex as builder:
+Run `orch dashboard` in the repository you want to inspect. Open the printed loopback URL and press Ctrl+C in the terminal to stop the server. Use Refresh in the sidebar to pick up new calls.
 
-| How | Tokens |
-|---|---|
-| Codex on its own, default prompt | about 126,000 |
-| The same with reasoning effort set to low | about 126,000 |
-| Told not to run the tests itself | about 82,000 |
-| Also handed the two relevant files up front | about 41,000 |
-| Agent review on top (Antigravity) | add about 26,000 |
+The sidebar switches between this repository and **All projects**, and between views: overview, chat, usage over time, agents, models, runs, configuration, a step-by-step **How to use orch** guide, and (for all projects) a per-project table. **Agents** shows what `orch doctor` prints: which agent CLIs are installed, the jobs each one does in this repository, and the model it gets for each job size. `orch dashboard --all` opens on all projects, and also works outside a repository.
 
-So `orch build` on this task went from about 152,000 tokens (build plus review) to about 42,000. This is one task on one small repository; expect the ratio to vary, and less benefit when the orchestrator guesses the wrong files. Use `--files` to name them when you know.
+**Configuration** (only when the dashboard is started inside a repository) changes that repository's `orch.config.json`, and each change saves at once:
+- switches for the design pass after build, always verifying builds, and lean Claude
+- the design library (style) the designer works in
+- the model each agent gets for light, standard and heavy jobs; an empty field keeps the default, which the field shows (Claude's built-in choice, or the `model` in Codex's own `config.toml`)
 
-What does not save tokens, from the same measurements: a lower effort setting, or a cheaper model. Those lower the price per token (and how fast a subscription limit is used up), not the count. That is what model routing, below, is for.
+Other settings in the file are kept as they are. Only the dashboard page itself can save, so another site open in your browser cannot change them.
+
+**Chat** starts orch runs from the browser instead of the terminal. Pick a project, a command (build, design, review or secure) and optionally a job size, type the task and press Enter: the dashboard runs `orch <command> "<task>"` in that project, exactly as the terminal would, and shows each round, check and review as it happens, then the final report. Stop ends the run. Each chat is saved in `~/.orch/chats/`, and a later prompt in the same chat starts the next run in the same project. Only projects orch has already run in, the repository the dashboard was started in, and folders added with **Choose a folder…** in the project menu can be chosen. That item opens your system's folder dialog (from the orch server, since a web page cannot read a folder's path); the chosen folder must be inside a git repository, and is remembered in `~/.orch/projects.json`. Only one run per project goes at a time, since two runs would edit the same files. Like settings, only the dashboard page can start or stop a run.
+
+When a run ends, the chat answers with what it did and the next step to take, for example "Build passed in 1 round, changing 1 file" and "Look over the changes with git diff, try them out, then commit." orch saves that outcome with the run's usage; the full report stays one click below it.
+
+Above the chat, a tracker counts tokens while the run works:
+- **Without the cache**: every token the run used, as if each were processed fresh.
+- **Actually processed**: new input and output.
+- **Tokens saved**: input the agents read back from their prompt cache instead of processing again, and how much less that is.
+
+Overview shows the same comparison for all runs, and the Runs table has a Tokens saved column. Cached tokens are still billed, at a fraction of the normal price, so this is the work saved, not a token count your provider leaves off the bill.
+
+agy has no setting file naming its model: it uses the one picked in the Antigravity app. When orch gives agy no model, it asks agy to write its log beside the prompt in `.orch/runs/` and saves the model that log names, so agy calls show as, for example, `gemini-4-carbon-medium` instead of `agy default`. Agents shows the model agy used last.
+
+The sidebar collapses to icons with Ctrl+B (Cmd+B on a Mac), and opens as a drawer on phones.
+
+Build, design, review and secure sessions write `usage.json` beside their prompts and replies in `.orch/runs/`, and a copy tagged with the repository to `~/.orch/usage/` (set `ORCH_HOME` to move it). The all-projects view reads that shared copy, so it only has runs made since it was added. The dashboard groups calls by agent, routed model, project and run start day (UTC), and lists runs newest first. Total tokens are input plus output, with cached tokens already included in input. Cost is the sum of API prices reported by agents. Older runs without a usage file are omitted.
+
+Packaged releases include the compiled frontend. When running orch from a source checkout, run these commands once from the orch installation directory:
+
+```sh
+npm install --prefix dashboard
+npm run build --prefix dashboard
+```
+
+The frontend uses [coss ui](https://coss.com/ui) components and the [shadcn/ui sidebar](https://ui.shadcn.com/docs/components/sidebar), committed under `dashboard/src/components/ui/`, and bundles React, Base UI, Radix (for the sidebar) and Tailwind CSS v4 into `dashboard/dist/`. The build compiles those sources as they are; `npm run components --prefix dashboard` re-fetches them from the coss registry when you choose to update. Viewing the dashboard requires only Node and the built files.
+
+Measured savings, and how to measure them yourself, are at the top of this file under "Does it save tokens?". Use `--files` to name the relevant files when you know them; savings are smaller when orch guesses the wrong ones.
+
+What does not save tokens, from earlier measurements: a lower effort setting, or a cheaper model. Those lower the price per token (and how fast a subscription limit is used up), not the count. That is what model routing, below, is for.
 
 ### Model routing
 

@@ -104,7 +104,30 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
   return outcome;
 }
 
-export function finish({ root, session, stages, preface = [] }) {
+// One sentence on what the stages did and one on what to do next. about prefixes what came before the stages;
+// otherwise is the outcome when there were no stages to run.
+export function stageOutcome(stages, about = '', otherwise = null) {
+  if (!stages.length) return otherwise;
+  const failed = stages.find((s) => !s.outcome.passed);
+  const lead = about ? `${about} ` : '';
+  if (failed) {
+    return {
+      done: `${lead}${failed.name} did not pass: ${failed.outcome.reason}`,
+      next: 'The agents\' changes are still in your working tree. Read the blocking issues in the report, then run it again with more detail, or fix them by hand.',
+    };
+  }
+  const last = stages.at(-1).outcome;
+  const files = last.files?.length || 0;
+  const summary = stages.map((s) => s.outcome.summary?.trim()).filter(Boolean).join(' ');
+  const how = stages.map((s) => `${s.name} passed in ${s.outcome.round} round${s.outcome.round === 1 ? '' : 's'}`).join(', ');
+  const minor = stages.some((s) => s.outcome.minor.length);
+  return {
+    done: `${lead}${how}, changing ${files} file${files === 1 ? '' : 's'}.${summary ? ` ${summary}` : ''}`,
+    next: `Look over the changes with "git diff"${minor ? ' and the non-blocking notes in the report' : ''}, try them out, then commit.`,
+  };
+}
+
+export function finish({ root, session, stages, preface = [], about = '', otherwise = null }) {
   const out = [...preface];
   const failed = stages.find((s) => !s.outcome.passed);
   for (const s of stages) {
@@ -134,6 +157,7 @@ export function finish({ root, session, stages, preface = [] }) {
     '',
     `Full prompts and replies: ${path.relative(root, session.runDir)}`,
   );
+  session.finishWith(stageOutcome(stages, about, otherwise));
   const report = out.join('\n');
   fs.writeFileSync(path.join(session.runDir, 'result.txt'), report);
   console.log(`\n${report}`);

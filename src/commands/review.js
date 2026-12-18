@@ -15,13 +15,14 @@ export async function review(flags) {
   const from = flags.base ? await resolveTree(root, flags.base) : await headTree(root);
   const before = await snapshot(root);
   const change = await diff(root, from, before);
+  const runDir = path.join(root, '.orch', 'runs', `${stamp()}-review`);
+  const session = new Session({ command: 'review', repo: root, runDir, timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
   if (!change.files.length) {
     console.log(`Nothing to review: no changes against ${flags.base || 'the last commit'}.`);
+    session.finishWith({ done: `Nothing to review: no changes against ${flags.base || 'the last commit'}.`, next: 'Make a change, or ask orch build for one, then review it.' });
     return 0;
   }
 
-  const runDir = path.join(root, '.orch', 'runs', `${stamp()}-review`);
-  const session = new Session({ runDir, timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
   const patchFile = path.join(runDir, 'change.diff');
   fs.writeFileSync(patchFile, change.patch);
   const described = describeChange(change, patchFile, cfg.inlineDiffChars);
@@ -58,6 +59,14 @@ export async function review(flags) {
   if (failed.length) out.push(`Reviewers that did not finish: ${failed.map((r) => `${r.lens} (${r.agent}: ${r.error})`).join('; ')}`, '');
   out.push('Usage:', session.usageTable(), '', `Full prompts and replies: ${path.relative(root, runDir)}`);
 
+  const files = `${change.files.length} changed file${change.files.length === 1 ? '' : 's'}`;
+  session.finishWith(
+    touched
+      ? { done: `Reviewed ${files}, but a reviewer edited files, which it must not do.`, next: 'Check "git diff" and undo what the reviewer changed before you commit.' }
+      : blockers
+        ? { done: `Reviewed ${files} and found ${blockers} blocking issue${blockers === 1 ? '' : 's'}.`, next: 'Fix the blocking issues in the report, or ask orch build to fix them, then review again.' }
+        : { done: `Reviewed ${files}: no blocking problems${failed.length ? `, though ${failed.length} reviewer(s) did not finish` : ''}.`, next: failed.length ? 'Run the review again to hear from every reviewer before you commit.' : 'Commit when you are happy with the change.' },
+  );
   const report = out.join('\n');
   fs.writeFileSync(path.join(runDir, 'result.txt'), report);
   console.log(`\n${report}`);

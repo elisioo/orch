@@ -7,10 +7,15 @@
     "orch": "bin/orch.js"
   },
   "scripts": {
-    "test": "node --test"
+    "prepack": "npm install --prefix dashboard && npm run build --prefix dashboard",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/elisioo/orch.git"
+  }
 }
