@@ -4,6 +4,7 @@ import { ADAPTERS, installed } from '../adapters.js';
 import { CONFIG_FILE, detectChecks, loadConfig } from '../config.js';
 import { looksLikeFrontend } from '../design.js';
 import { ignoreOrchDir, repoRoot } from '../git.js';
+import { resolve, TIERS } from '../routing.js';
 
 const AGENTS_MD = `# Agent rules
 
@@ -95,6 +96,14 @@ export async function doctor() {
     console.log(`  designer  ${cfg.designer}\n  critic    ${cfg.critic}\n  style     ${cfg.style || 'not chosen: you will be asked (set one with "orch style")'}\n  design pass after build: ${cfg.design ? 'on, when interface files change' : 'off (use --design, or set "design": true)'}`);
     console.log(`  checks    ${cfg.checks.length ? cfg.checks.join(' | ') : 'none configured'}`);
     console.log(`  reviewers ${cfg.reviewers.map((r) => `${r.lens}:${r.agent}`).join('  ')}`);
+    const used = [...new Set([cfg.builder, cfg.verifier, cfg.designer, cfg.critic, cfg.auditor, ...cfg.reviewers.map((r) => r.agent)])];
+    console.log('\n  model/effort by job size (light = small low-risk edits, standard = most work, heavy = risky code, audits, failed rounds):');
+    for (const a of used) {
+      if (!TIERS.some((t) => resolve('models', a, t, cfg.models[a]) || resolve('effort', a, t, cfg.effort[a]))) continue;
+      const row = TIERS.map((t) => `${t} ${resolve('models', a, t, cfg.models[a]) || 'its default'}${resolve('effort', a, t, cfg.effort[a]) ? `/${resolve('effort', a, t, cfg.effort[a])}` : ''}`);
+      console.log(`    ${a.padEnd(7)} ${row.join('   ')}`);
+    }
+    if (used.includes('claude')) console.log(`  claude runs ${cfg.lean ? 'lean: file tools only, no MCP servers or skills' : 'with all its tools, MCP servers and skills ("lean": false)'}`);
   } catch (e) {
     console.log(`\n${e.message}`);
   }

@@ -54,14 +54,18 @@ export function run(file, args, { cwd, input, timeoutMs, env } = {}) {
   return collect(child, { input, timeoutMs });
 }
 
+// Agents started by orch carry this mark, so an agent that is told to "use orch" cannot start a second orch inside the first.
+export const INSIDE = 'ORCH_INSIDE_RUN';
+
 export function runAgentBin(name, args, opts = {}) {
+  opts = { ...opts, env: { ...process.env, [INSIDE]: '1' } };
   const full = which(name);
   if (!full) return Promise.resolve({ code: 127, stdout: '', stderr: `${name} is not installed`, timedOut: false });
   if (!/\.(cmd|bat)$/i.test(full)) return run(full, args, opts);
   for (const a of args) {
     if (!SAFE_SHELL_ARG.test(a)) throw new Error(`Refusing to pass "${a}" to ${name} through the shell`);
   }
-  const child = spawn([name, ...args].join(' '), { cwd: opts.cwd, shell: true, windowsHide: true });
+  const child = spawn([name, ...args].join(' '), { cwd: opts.cwd, env: opts.env, shell: true, windowsHide: true });
   return collect(child, opts);
 }
 

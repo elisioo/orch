@@ -1,0 +1,17 @@
+{
+  "builder": "codex",
+  "verifier": "claude",
+  "checks": [
+    "npm test"
+  ],
+  "designer": "agy",
+  "critic": "codex",
+  "design": false,
+  "maxRounds": 3,
+  "reviewers": [
+    "correctness",
+    "security",
+    "simplicity"
+  ],
+  "models": {}
+}

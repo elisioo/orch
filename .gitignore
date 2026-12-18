@@ -1,2 +1,25 @@
 node_modules/
 .orch/
+
+# Sensitive files (added by orch guard)
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+credentials.json
+service-account*.json
+secrets/
+.aws/
+.vercel/
+*.tfstate
+*.tfstate.*
+*.tfvars

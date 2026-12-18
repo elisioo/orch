@@ -7,6 +7,7 @@ import { diff, ignoreOrchDir, isDirty, repoRoot, snapshot } from '../git.js';
 import { clean, describe, ensureIgnored, scan } from '../guard.js';
 import { finish, runLoop } from '../loop.js';
 import { buildPrompt, critiquePrompt, designFixPrompt, designPrompt, fixPrompt, verifyPrompt } from '../prompts.js';
+import { changedLines, RISKY, writeTier } from '../routing.js';
 import { log, stamp } from '../util.js';
 import { resolveStyle } from './style.js';
 
@@ -16,7 +17,7 @@ async function setup(flags, designing) {
   // Ask before any agent starts, so the question never arrives minutes into a run.
   if (designing || cfg.design) cfg.style = await resolveStyle(cfg);
   await ignoreOrchDir(root);
-  const session = new Session({ runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort });
+  const session = new Session({ runDir: path.join(root, '.orch', 'runs', stamp()), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
   if (!cfg.checks.length) log('note: no checks configured. Add test and lint commands to orch.config.json; they catch problems for free.');
   const dirty = await isDirty(root);
   const ignored = await ensureIgnored(root);
@@ -25,13 +26,12 @@ async function setup(flags, designing) {
   return { root, cfg, session, base: await snapshot(root) };
 }
 
-const RISKY = /auth|login|session|passw|token|secret|payment|billing|stripe|checkout|webhook|secur|crypt|permission|role|admin|migrat|\.sql$|middleware|polic|upload|\.env/i;
 const TEST_FILE = /\.(test|spec)\.|__tests__|(^|\/)tests?\//;
 
 // An agent review is worth its tokens when checks cannot vouch for the change. Otherwise green checks are the verdict.
 export function skipVerifyReason(cfg, change) {
   if (cfg.verify === 'always' || !cfg.checks.length) return null;
-  const lines = change.patch.split('\n').filter((l) => /^[+-](?![+-])/.test(l)).length;
+  const lines = changedLines(change.patch);
   if (lines > cfg.verifyOverLines) return null;
   if (change.files.some((f) => RISKY.test(f))) return null;
   if (!change.files.some((f) => TEST_FILE.test(f))) return null;
@@ -82,6 +82,7 @@ export async function build(task, flags) {
     tag: 'build',
     verbs: { first: 'builds', read: 'verifies' },
     skipRead: (change) => skipVerifyReason(cfg, change),
+    tiers: { write: writeTier(task, pack.files) },
     prompts: {
       first: () => buildPrompt(task, cfg.checks, pack.text),
       fix: (issues, source, resumed) => fixPrompt(task, issues, source, resumed),

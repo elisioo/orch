@@ -4,6 +4,7 @@ import { Session } from '../adapters.js';
 import { loadConfig } from '../config.js';
 import { diff, headTree, ignoreOrchDir, repoRoot, resolveTree, snapshot } from '../git.js';
 import { describeChange, formatIssues, parseVerdict, reviewPrompt } from '../prompts.js';
+import { lensTier } from '../routing.js';
 import { log, stamp } from '../util.js';
 
 export async function review(flags) {
@@ -20,17 +21,17 @@ export async function review(flags) {
   }
 
   const runDir = path.join(root, '.orch', 'runs', `${stamp()}-review`);
-  const session = new Session({ runDir, timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort });
+  const session = new Session({ runDir, timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
   const patchFile = path.join(runDir, 'change.diff');
   fs.writeFileSync(patchFile, change.patch);
   const described = describeChange(change, patchFile, cfg.inlineDiffChars);
 
   log(`reviewing ${change.files.length} file(s) against ${flags.base || 'the last commit'}`);
-  for (const r of cfg.reviewers) log(`   ${r.lens}: ${r.agent}`);
+  for (const r of cfg.reviewers) log(`   ${r.lens}: ${session.label(r.agent, lensTier(r.lens, change))}`);
 
   const results = await Promise.all(
     cfg.reviewers.map(async (r) => {
-      const res = await session.call(r.agent, { tag: `review-${r.lens}`, prompt: reviewPrompt(r.lens, described), cwd: root });
+      const res = await session.call(r.agent, { tag: `review-${r.lens}`, prompt: reviewPrompt(r.lens, described), cwd: root, tier: lensTier(r.lens, change) });
       const verdict = res.error ? null : parseVerdict(res.text);
       log(`   ${r.lens} done (${res.seconds}s)`);
       return { ...r, error: res.error || (verdict ? null : 'no readable verdict'), verdict };

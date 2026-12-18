@@ -62,7 +62,7 @@ export async function secure(flags) {
   const root = await repoRoot(process.cwd());
   const cfg = loadConfig(root, flags);
   await ignoreOrchDir(root);
-  const session = new Session({ runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort });
+  const session = new Session({ runDir: path.join(root, '.orch', 'runs', `${stamp()}-secure`), timeoutMs: cfg.timeoutMs, models: cfg.models, effort: cfg.effort, tier: cfg.tier, lean: cfg.lean });
 
   log('guard: checking .gitignore, tracked files and secrets (no agent)');
   const added = await ensureIgnored(root);
@@ -75,9 +75,9 @@ export async function secure(flags) {
   const deps = await dependencyAudit(root, cfg.timeoutMs);
   log(deps ? '   vulnerable packages reported' : '   nothing reported, or not an npm project');
 
-  log(`\naudit: ${cfg.auditor} looks for loopholes`);
+  log(`\naudit: ${session.label(cfg.auditor, 'heavy')} looks for loopholes`);
   const base = await snapshot(root);
-  const audit = await session.call(cfg.auditor, { tag: 'audit', prompt: auditPrompt(guardText, deps), cwd: root });
+  const audit = await session.call(cfg.auditor, { tag: 'audit', prompt: auditPrompt(guardText, deps), cwd: root, tier: 'heavy' });
   if (audit.error) throw new Error(`${cfg.auditor} failed: ${audit.error}`);
   if ((await snapshot(root)) !== base) throw new Error(`${cfg.auditor} edited files during a read-only audit. Check "git diff".`);
   const verdict = parseVerdict(audit.text);

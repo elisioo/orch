@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { installed } from './adapters.js';
+import { TIERS } from './routing.js';
 
 export const CONFIG_FILE = 'orch.config.json';
 
@@ -25,6 +26,8 @@ export function loadConfig(root, flags = {}) {
     if (!have.includes(a)) throw new Error(`Agent "${a}" is not installed. Installed: ${have.join(', ')}`);
   }
 
+  if (flags.tier && !TIERS.includes(flags.tier)) throw new Error(`--tier must be one of: ${TIERS.join(', ')}`);
+
   const pool = have;
   const lenses = saved.reviewers || ['correctness', 'security', 'simplicity'];
   const reviewers = lenses.map((r, i) => (typeof r === 'string' ? { lens: r, agent: pool[i % pool.length] } : r));
@@ -48,6 +51,8 @@ export function loadConfig(root, flags = {}) {
     timeoutMs: Number(saved.timeoutMinutes || 30) * 60_000,
     inlineDiffChars: Number(saved.inlineDiffChars || 40_000),
     models: saved.models || {},
+    tier: flags.tier || null,
+    lean: saved.lean !== false,
     effort: saved.effort || {},
     reviewers,
     installed: have,

@@ -57,7 +57,7 @@ orch design --style glass "redesign the pricing page"
 orch style dashboard
 ```
 
-`orch styles` lists the presets: `shadcn` (clean and neutral, the default), `glass`, `motion`, `dashboard`, `minimal`, `bold`. `--style` picks one for a single run, on `orch design` or `orch build`. `orch style <name>` saves one as the project default; with no name it shows a numbered list to pick from. If a design run starts with no style chosen, you get that same list before any agent starts.
+`orch styles` lists the presets: `shadcn` (clean and neutral, the default), `coss` (coss ui on Base UI), `glass`, `motion`, `dashboard`, `minimal`, `bold`. `--style` picks one for a single run, on `orch design` or `orch build`. `orch style <name>` saves one as the project default; with no name it shows a numbered list to pick from. If a design run starts with no style chosen, you get that same list before any agent starts.
 
 Each preset is a short file in [design/styles](design/styles). To add your own, drop in another `.md` file: the file name is the style name, the first line is its one-line description, and the rest are the rules.
 
@@ -127,7 +127,27 @@ An agent re-sends its whole conversation on every step it takes, so cost follows
 
 So `orch build` on this task went from about 152,000 tokens (build plus review) to about 42,000. This is one task on one small repository; expect the ratio to vary, and less benefit when the orchestrator guesses the wrong files. Use `--files` to name them when you know.
 
-What does not save tokens, from the same measurements: a lower effort setting, or a cheaper model. Those can lower the price per token, not the count.
+What does not save tokens, from the same measurements: a lower effort setting, or a cheaper model. Those lower the price per token (and how fast a subscription limit is used up), not the count. That is what model routing, below, is for.
+
+### Model routing
+
+Every agent call is given a size, and the size picks the model. For Claude:
+
+| Size | Model / effort | Used for |
+|---|---|---|
+| `light` | `haiku` / low | Builds that are short, low-risk wording jobs (typo, rename, docs, comments, formatting); the simplicity reviewer |
+| `standard` | `sonnet` / medium | Every other build and fix, design and critique, reviews of ordinary changes |
+| `heavy` | `opus` / high | Reviews of sensitive paths (auth, payments, migrations...) or of more than 400 changed lines; the security audit |
+
+The builder starts cheap and moves up one size when a round fails: on a reviewer's blocker, or when the checks fail a second time. So the big model writes code only after a smaller one has shown it was not enough, and reads code where a missed bug costs most. Each round's log line and the usage table name the model that ran.
+
+- `--tier light|standard|heavy` pins one size for a whole run.
+- `"models": { "claude": { "heavy": "sonnet" } }` changes one size (for example when your plan has no Opus); `"models": { "claude": "sonnet" }` uses one model for everything. `effort` takes the same two forms.
+- Codex and Antigravity keep their own default model unless you give them sizes the same way, for example `"effort": { "codex": { "light": "low", "heavy": "high" } }`.
+
+### Lean Claude calls
+
+Claude describes every tool, MCP server and skill it has loaded in the prompt of every step, whether the job uses them or not. The orchestrator starts Claude with only the file tools the role needs (`Read`, `Glob`, `Grep`, plus `Edit`, `Write`, `Bash` for a role that writes), and with no MCP servers and no skills. The more connectors your Claude has, the more this saves. Set `"lean": false` in `orch.config.json` if your agents need an MCP server or a skill to do the work.
 
 Design (`--design`) and `orch secure` are extra agent loops and always add cost. Use them on purpose.
 
@@ -145,7 +165,8 @@ Design (`--design`) and `orch secure` are extra agent loops and always add cost.
 ```
 
 - `checks`: any shell commands. These are the cheapest quality you can buy; every rule you move from `AGENTS.md` into a lint rule or test is enforced for free on every run.
-- `models`, `effort`: per-agent model and reasoning effort, for example `"effort": { "codex": "low" }`. These change price and speed, not token count.
+- `models`, `effort`: per-agent model and reasoning effort, for example `"effort": { "codex": "low" }`, or one per job size (see Model routing). These change price and speed, not token count.
+- `lean`: set `false` to give Claude all its tools, MCP servers and skills back.
 - `verify`: `"auto"` (default) or `"always"`. `verifyOverLines` (default 120) is the size above which a review always runs.
 - `context`: set `false` to stop handing files to the builder up front. `contextChars` (default 20000) caps how much is handed over.
 - `style`: the default design style for this project (see `orch styles`).
@@ -153,7 +174,7 @@ Design (`--design`) and `orch secure` are extra agent loops and always add cost.
 - `reviewers`: lens names (`correctness`, `security`, `simplicity`, `tests`, `design`) or `{ "lens": "security", "agent": "codex" }` to pin one.
 - Also: `timeoutMinutes` (default 30, per agent call) and `inlineDiffChars` (default 40000; larger diffs are handed over as a file path).
 
-`--builder`, `--verifier` and `--rounds` override the file for one run.
+`--builder`, `--verifier`, `--rounds` and `--tier` override the file for one run.
 
 ## Where things go
 
@@ -163,7 +184,7 @@ Each run writes its prompts, replies, diff and result to `.orch/runs/<time>/` in
 
 - **Codex** builds in the `workspace-write` sandbox and verifies in `read-only`.
 - **Antigravity** runs in `auto` mode; for read-only roles it adds `--sandbox`. Its headless plan mode refuses file reads, so it cannot be used for reviewing.
-- **Claude** builds with `acceptEdits` and verifies in `plan` mode. This adapter is written from the CLI's documented flags and has not been run on this machine, because the `claude` CLI is not installed here.
+- **Claude** builds with `acceptEdits` and verifies in `plan` mode, with the model chosen per call and a trimmed tool set (see Token use). The flags are checked against `claude --help` for version 2.1.351, but no full run has been made with it yet, and the token saving of the lean flags has not been measured.
 - Whatever the agent's own mode, the orchestrator compares the files before and after every read-only role and fails the run if a verifier or reviewer changed anything.
 
 ## Tests

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { diff, snapshot } from './git.js';
 import { runShell } from './proc.js';
 import { describeChange, formatIssues, parseVerdict } from './prompts.js';
+import { escalate, readTier } from './routing.js';
 import { log } from './util.js';
 
 async function runChecks(root, checks, timeoutMs) {
@@ -22,7 +23,10 @@ async function runChecks(root, checks, timeoutMs) {
 // One writer, free checks, one different reader; problems go back to the writer.
 // prompts: { first(), fix(issuesText, source, resumed), verify(changeDescription) }
 // skipRead(change) may return a reason to accept green checks without paying for an agent review.
-export async function runLoop({ root, cfg, session, base, writer, reader, tag, verbs, prompts, skipRead = null }) {
+// tiers: { write, read(change) } choose how much model each side gets; the writer moves up a tier when a round fails.
+export async function runLoop({ root, cfg, session, base, writer, reader, tag, verbs, prompts, skipRead = null, tiers = {} }) {
+  let writeTier = tiers.write || 'standard';
+  let checkFailures = 0;
   let writerSession = null;
   let issuesText = null;
   let source = null;
@@ -30,12 +34,13 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
   let outcome = { passed: false, reason: 'ran out of rounds' };
 
   for (let round = 1; round <= cfg.maxRounds; round++) {
-    log(`\n${tag} round ${round}: ${writer} ${round === 1 ? verbs.first : 'fixes'}`);
+    if (round > 1) writeTier = escalate(writeTier, source, checkFailures);
+    log(`\n${tag} round ${round}: ${session.label(writer, writeTier)} ${round === 1 ? verbs.first : 'fixes'}`);
     const prompt = round === 1 ? prompts.first() : prompts.fix(issuesText, source, Boolean(writerSession));
-    let written = await session.call(writer, { tag: `${tag}${round}-write`, prompt, cwd: root, write: true, sessionId: writerSession });
+    let written = await session.call(writer, { tag: `${tag}${round}-write`, prompt, cwd: root, write: true, sessionId: writerSession, tier: writeTier });
     if (written.error && writerSession) {
       log(`   could not resume the session (${written.error}); starting fresh`);
-      written = await session.call(writer, { tag: `${tag}${round}-write-retry`, prompt: prompts.fix(issuesText, source, false), cwd: root, write: true });
+      written = await session.call(writer, { tag: `${tag}${round}-write-retry`, prompt: prompts.fix(issuesText, source, false), cwd: root, write: true, tier: writeTier });
     }
     if (written.error) return { passed: false, reason: `${writer} failed: ${written.error}` };
     writerSession = written.sessionId;
@@ -52,6 +57,7 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
       if (failures.length) {
         issuesText = failures.join('\n\n');
         source = 'checks';
+        checkFailures++;
         outcome = { passed: false, reason: `checks still failing after round ${round}:\n${issuesText}` };
         continue;
       }
@@ -63,13 +69,15 @@ export async function runLoop({ root, cfg, session, base, writer, reader, tag, v
       return { passed: true, round, summary: summaries.join('\n\n'), stat: change.stat, files: change.files, minor: [], skipped };
     }
 
-    log(`   ${reader} ${verbs.read}`);
+    const readerTier = (tiers.read || readTier)(change);
+    log(`   ${session.label(reader, readerTier)} ${verbs.read}`);
     const patchFile = path.join(session.runDir, `${tag}${round}.diff`);
     fs.writeFileSync(patchFile, change.patch);
     const read = await session.call(reader, {
       tag: `${tag}${round}-read`,
       prompt: prompts.verify(describeChange(change, patchFile, cfg.inlineDiffChars)),
       cwd: root,
+      tier: readerTier,
     });
     if (read.error) return { passed: false, reason: `${reader} failed: ${read.error}` };
     if ((await snapshot(root)) !== writtenTree) {

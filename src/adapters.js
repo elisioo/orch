@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runAgentBin, which } from './proc.js';
+import { resolve, TIERS } from './routing.js';
 
 const ID = /^[\w-]+$/;
 const MODEL = /^[\w.\-:]+$/;
@@ -110,14 +111,22 @@ const agy = {
   },
 };
 
+// Every tool, MCP server and skill Claude has loaded is described in the prompt of every step it takes.
+// A lean call loads only the file tools the role needs, which is most of what a Claude call costs before it reads a line of code.
+export function claudeArgs({ write, model, effort, sessionId, lean = true }) {
+  const args = ['-p', '--output-format', 'json', '--permission-mode', write ? 'acceptEdits' : 'plan'];
+  if (lean) args.push('--strict-mcp-config', '--disable-slash-commands', '--tools', write ? 'Read,Edit,Write,Glob,Grep,Bash' : 'Read,Glob,Grep');
+  if (model) args.push('--model', checked(model, MODEL, 'model'));
+  if (effort) args.push('--effort', checked(effort, MODEL, 'effort'));
+  if (sessionId) args.push('--resume', checked(sessionId, ID, 'session id'));
+  return args;
+}
+
 const claude = {
   name: 'claude',
   bin: 'claude',
-  async run({ prompt, cwd, write, model, sessionId, timeoutMs }) {
-    const args = ['-p', '--output-format', 'json', '--permission-mode', write ? 'acceptEdits' : 'plan'];
-    if (model) args.push('--model', checked(model, MODEL, 'model'));
-    if (sessionId) args.push('--resume', checked(sessionId, ID, 'session id'));
-    const res = await runAgentBin('claude', args, { cwd, input: prompt, timeoutMs });
+  async run({ prompt, cwd, timeoutMs, ...opts }) {
+    const res = await runAgentBin('claude', claudeArgs(opts), { cwd, input: prompt, timeoutMs });
     let out = null;
     try {
       out = JSON.parse(res.stdout.slice(res.stdout.indexOf('{')));
@@ -126,7 +135,8 @@ const claude = {
     return {
       error: failure(res, 'claude') || (!out ? 'claude returned no JSON' : out.is_error ? `claude: ${out.result}` : null),
       text: out?.result || '',
-      sessionId: out?.session_id || sessionId || null,
+      sessionId: out?.session_id || opts.sessionId || null,
+      cost: out?.total_cost_usd || 0,
       usage: {
         input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0),
         cached: u.cache_read_input_tokens || 0,
@@ -144,8 +154,10 @@ export function installed() {
 }
 
 export class Session {
-  constructor({ runDir, timeoutMs, models = {}, effort = {} }) {
+  constructor({ runDir, timeoutMs, models = {}, effort = {}, tier = null, lean = true }) {
     this.effort = effort;
+    this.tier = tier;
+    this.lean = lean;
     this.runDir = runDir;
     this.timeoutMs = timeoutMs;
     this.models = models;
@@ -154,9 +166,13 @@ export class Session {
     fs.mkdirSync(runDir, { recursive: true });
   }
 
-  async call(agentName, { tag, prompt, cwd, write = false, sessionId = null }) {
+  // tier is how much model the job deserves (see routing.js); --tier pins one for the whole run.
+  async call(agentName, { tag, prompt, cwd, write = false, sessionId = null, tier = 'standard' }) {
     const adapter = ADAPTERS[agentName];
     if (!adapter) throw new Error(`Unknown agent "${agentName}". Known: ${Object.keys(ADAPTERS).join(', ')}`);
+    tier = this.tier || tier;
+    if (!TIERS.includes(tier)) throw new Error(`Unknown tier "${tier}". Use one of: ${TIERS.join(', ')}`);
+    const model = resolve('models', agentName, tier, this.models[agentName]);
     const stem = path.join(this.runDir, `${String(++this.n).padStart(2, '0')}-${tag}-${agentName}`);
     const promptFile = `${stem}.prompt.md`;
     fs.writeFileSync(promptFile, prompt);
@@ -167,22 +183,31 @@ export class Session {
       write,
       sessionId,
       promptFile,
-      model: this.models[agentName] || null,
-      effort: this.effort[agentName] || null,
+      model,
+      effort: resolve('effort', agentName, tier, this.effort[agentName]),
+      lean: this.lean,
       timeoutMs: this.timeoutMs,
     });
     result.seconds = Math.round((Date.now() - started) / 1000);
     fs.writeFileSync(`${stem}.reply.md`, result.error ? `ERROR: ${result.error}\n\n${result.text}` : result.text);
-    this.calls.push({ agent: agentName, tag, seconds: result.seconds, ...result.usage });
+    this.calls.push({ agent: agentName, tag, model, seconds: result.seconds, cost: result.cost || 0, ...result.usage });
     return result;
+  }
+
+  // "claude (haiku)" when the tier picks a model, plain "claude" when the agent's own default is used.
+  label(agentName, tier = 'standard') {
+    const model = resolve('models', agentName, this.tier || tier, this.models[agentName]);
+    return model ? `${agentName} (${model})` : agentName;
   }
 
   usageTable() {
     const rows = this.calls.map(
       (c) =>
-        `  ${c.tag.padEnd(22)} ${c.agent.padEnd(7)} ${String(c.seconds + 's').padStart(6)}  in ${String(c.input).padStart(8)} (cached ${c.cached})  out ${c.output}`,
+        `  ${c.tag.padEnd(22)} ${c.agent.padEnd(7)} ${(c.model || 'default').padEnd(8)} ${String(c.seconds + 's').padStart(6)}  in ${String(c.input).padStart(8)} (cached ${c.cached})  out ${c.output}`,
     );
     const total = this.calls.reduce((s, c) => s + c.input + c.output, 0);
-    return [...rows, `  total tokens: ${total}`].join('\n');
+    const cost = this.calls.reduce((s, c) => s + c.cost, 0);
+    // Claude prices its own calls; on a subscription this is what the same work would cost through the API.
+    return [...rows, `  total tokens: ${total}${cost ? `   Claude calls at API prices: $${cost.toFixed(2)}` : ''}`].join('\n');
   }
 }
