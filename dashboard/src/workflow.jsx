@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { sceneOf } from "./workflow-scene.js";
 import {
   ArrowLeft,
   Circle,
   CircleCheck,
   CircleX,
   CodeXml,
+  FileCode,
   FileSearch,
   Flag,
+  Folder,
   ListChecks,
   LoaderCircle,
   Maximize,
   Minus,
+  MousePointer2,
   Orbit,
   Package,
   Plus,
   ScanEye,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkle,
@@ -26,9 +31,10 @@ import {
 // run belong to it (src/chats.js workflow()). Steps are cards joined left to right; the working step streams its
 // latest lines under it, a dot travels along the line into it, and clicking a step opens everything it said.
 const W = 236; // card width
-const H = 84; // card height: header and footer
+const SCENE = 96; // the picture of what the step is doing, on top of the card
+const H = SCENE + 84; // card height: picture, header and footer
 const STEP = W + 92;
-const LANE = 132;
+const LANE = H + 48;
 const FEED = 92; // room under a card for the lines it is streaming
 
 const KINDS = {
@@ -171,7 +177,166 @@ function Feed({ lines }) {
   );
 }
 
-function Card({ node, at, workflow, live, selected }) {
+// A small picture of what the step is doing, like a live thumbnail on a design canvas. It moves while the step works.
+const CODE = [
+  [0, 46, "bg-violet-500/70"],
+  [1, 62, "bg-sky-500/60"],
+  [2, 38, "bg-muted-foreground/40"],
+  [2, 54, "bg-emerald-500/60"],
+  [1, 30, "bg-muted-foreground/40"],
+];
+
+function CodeLines({ live, faded }) {
+  return (
+    <div className={`space-y-1.5 px-2.5 pt-2 ${faded ? "opacity-40" : ""}`}>
+      {CODE.map(([indent, width, tone], i) => (
+        <div key={i} className="flex h-1.5 items-center" style={{ paddingLeft: indent * 10 }}>
+          <span
+            className={`block h-full rounded-full ${tone} ${live && i === CODE.length - 1 ? "scene-type" : ""}`}
+            style={{ width: `${width}%` }}
+          />
+          {live && i === CODE.length - 1 && <span className="caret !h-2 !w-1" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Artboard({ live, faded }) {
+  const block = (delay) => (live ? { className: "scene-pop", style: { animationDelay: `${delay}s` } } : { className: "", style: {} });
+  const b = [block(0), block(0.3), block(0.6), block(0.9), block(1.2)];
+  return (
+    <div className={`absolute inset-2 flex flex-col gap-1 rounded-md bg-background p-1.5 shadow-sm ${faded ? "opacity-40" : ""}`}>
+      <div className={`h-1.5 w-1/3 rounded-full bg-muted-foreground/40 ${b[0].className}`} style={b[0].style} />
+      <div className={`flex-1 rounded bg-gradient-to-br from-violet-500/30 to-sky-500/30 ${b[1].className}`} style={b[1].style} />
+      <div className="flex h-4 gap-1">
+        {[2, 3, 4].map((i) => (
+          <div key={i} className={`flex-1 rounded bg-muted ${b[i].className}`} style={b[i].style} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Caption({ children, tone = "text-muted-foreground" }) {
+  if (!children) return null;
+  return <span className={`absolute right-1.5 bottom-1.5 rounded border border-border bg-card/90 px-1 text-[10px] font-medium ${tone}`}>{children}</span>;
+}
+
+function Scene({ node, command, live }) {
+  const scene = sceneOf(node, command);
+  let body;
+  if (scene.type === "code") {
+    body = (
+      <>
+        <div className="flex h-4 items-center gap-1 border-b border-border bg-card/60 px-2">
+          {["bg-rose-400/70", "bg-amber-400/70", "bg-emerald-400/70"].map((c) => (
+            <i key={c} className={`size-1.5 rounded-full ${c}`} />
+          ))}
+        </div>
+        <CodeLines live={live} />
+        <Caption>{scene.caption}</Caption>
+      </>
+    );
+  } else if (scene.type === "canvas") {
+    body = (
+      <>
+        <Artboard live={live} />
+        {live && <MousePointer2 className="scene-cursor absolute top-6 left-10 size-3.5 fill-primary text-primary" aria-hidden="true" />}
+        <Caption>{scene.caption}</Caption>
+      </>
+    );
+  } else if (scene.type === "files") {
+    const rows = scene.files;
+    body = (
+      <div className="space-y-1 p-2 text-[10px] leading-4 text-foreground">
+        <p className="flex items-center gap-1 font-medium text-muted-foreground">
+          <Folder className="size-3 text-sky-600 dark:text-sky-300" aria-hidden="true" />
+          {scene.count ? `${scene.count} file${scene.count === 1 ? "" : "s"}` : "project"}
+        </p>
+        {rows.map((f, i) => (
+          <p key={i} className={`flex items-center gap-1 pl-3 ${live ? "feed-in" : ""}`} style={{ animationDelay: `${i * 0.1}s` }}>
+            <FileCode className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="truncate font-mono">{f}</span>
+          </p>
+        ))}
+        {rows.length === 0 && [70, 50].map((w) => <span key={w} className="ml-3 block h-1.5 rounded-full bg-muted-foreground/25" style={{ width: `${w}%` }} />)}
+        {scene.more > 0 && <p className="pl-3 text-muted-foreground">+{scene.more} more</p>}
+      </div>
+    );
+  } else if (scene.type === "checks") {
+    const rows = scene.items.length ? scene.items : [null, null, null];
+    body = (
+      <div className="space-y-1.5 p-2 text-[10px] leading-4">
+        {rows.map((c, i) => (
+          <p key={i} className="flex items-center gap-1.5">
+            {c ? (
+              c.ok ? <CircleCheck className="size-3 shrink-0 text-success-foreground" aria-hidden="true" /> : <CircleX className="size-3 shrink-0 text-destructive-foreground" aria-hidden="true" />
+            ) : live && i === 0 ? (
+              <LoaderCircle className="size-3 shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true" />
+            ) : (
+              <Circle className="size-3 shrink-0 text-muted-foreground/50" aria-hidden="true" />
+            )}
+            {c ? <span className="truncate font-mono text-foreground">{c.name}</span> : <span className="block h-1.5 rounded-full bg-muted-foreground/25" style={{ width: `${60 - i * 12}%` }} />}
+          </p>
+        ))}
+        <Caption>{scene.more > 0 && `+${scene.more} more`}</Caption>
+      </div>
+    );
+  } else if (scene.type === "review") {
+    body = (
+      <>
+        {scene.over === "canvas" ? <Artboard faded /> : <CodeLines faded />}
+        {live && <span className="scene-scan absolute inset-x-0 top-0 h-3 bg-gradient-to-b from-transparent via-primary/25 to-transparent" aria-hidden="true" />}
+        {scene.issues > 0 &&
+          [0, 1].slice(0, scene.issues).map((i) => (
+            <span key={i} className="absolute right-3 size-2 rounded-full bg-destructive-foreground ring-2 ring-destructive-foreground/25" style={{ top: 16 + i * 22 }} aria-hidden="true" />
+          ))}
+        <span className={`absolute top-1/2 left-1/2 flex size-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-card shadow-sm ${live ? "scene-float" : ""}`}>
+          <Search className="size-4 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+        </span>
+        <Caption tone={scene.issues ? "text-destructive-foreground" : "text-muted-foreground"}>{scene.caption}</Caption>
+      </>
+    );
+  } else if (scene.type === "shield" || scene.type === "packages") {
+    const Icon = scene.type === "shield" ? ShieldCheck : Package;
+    const tone = scene.type === "shield" ? "text-rose-600 dark:text-rose-300" : "text-orange-600 dark:text-orange-300";
+    body = (
+      <div className="flex h-full items-center justify-center gap-2">
+        {(scene.type === "shield" ? [1] : [0, 1, 2]).map((i) => (
+          <span key={i} className={`flex size-9 items-center justify-center rounded-lg border border-border bg-card shadow-sm ${live ? "scene-float" : ""}`} style={{ animationDelay: `${i * 0.2}s` }}>
+            <Icon className={`size-4 ${tone}`} aria-hidden="true" />
+          </span>
+        ))}
+      </div>
+    );
+  } else if (scene.type === "prompt") {
+    body = (
+      <div className="flex h-full items-center px-3">
+        <p className="w-full rounded-lg rounded-bl-sm border border-border bg-card px-2.5 py-1.5 font-mono text-[11px] text-foreground shadow-sm">
+          <span className="text-muted-foreground">$ </span>
+          {scene.text}
+        </p>
+      </div>
+    );
+  } else {
+    const p = PILL[node.state] || PILL.idle;
+    const Icon = node.state === "idle" ? Flag : p.icon;
+    body = (
+      <div className="flex h-full flex-col items-center justify-center gap-1">
+        <Icon className={`size-7 ${node.state === "done" ? "text-success-foreground" : node.state === "error" ? "text-destructive-foreground" : "text-muted-foreground/60"}`} aria-hidden="true" />
+        <span className="text-[10px] text-muted-foreground">{node.state === "idle" ? "waiting" : node.detail}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="p-1.5 pb-0" style={{ height: SCENE }} aria-hidden="true">
+      <div className={`relative h-full overflow-hidden rounded-lg border bg-muted/40 ${live ? "border-primary/40" : "border-border"}`}>{body}</div>
+    </div>
+  );
+}
+
+function Card({ node, at, workflow, command, live, selected }) {
   const time = timeOf(node, workflow);
   const ring = {
     active: "border-primary node-glow",
@@ -191,6 +356,7 @@ function Card({ node, at, workflow, live, selected }) {
       <div className={`relative rounded-xl border bg-card shadow-sm transition-[border-color,opacity] ${ring} ${selected ? "ring-2 ring-primary" : ""} ${node.state === "idle" || node.state === "skipped" ? "opacity-70" : ""}`}>
         <span className="absolute top-1/2 -left-[5px] size-2 -translate-y-1/2 rounded-full border border-background bg-muted-foreground" aria-hidden="true" />
         <span className="absolute top-1/2 -right-[5px] size-2 -translate-y-1/2 rounded-full border border-background bg-muted-foreground" aria-hidden="true" />
+        <Scene node={node} command={command} live={live} />
         <div className="flex h-12 items-center gap-2.5 px-3">
           <StepIcon node={node} />
           <div className="min-w-0">
@@ -468,7 +634,7 @@ export function WorkflowView({ turn, index, count, onBack }) {
             })}
             <ol>
               {nodes.map((n) => (
-                <Card key={n.id} node={n} at={place.get(n.id)} workflow={workflow} live={running && n.state === "active"} selected={open === n.id} />
+                <Card key={n.id} node={n} at={place.get(n.id)} workflow={workflow} command={turn.command} live={running && n.state === "active"} selected={open === n.id} />
               ))}
             </ol>
           </div>

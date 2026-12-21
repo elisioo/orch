@@ -299,3 +299,86 @@
     opacity: 0;
   }
 }
+
+/* The picture on a working step: the last code line types itself, design blocks pop in under a moving cursor,
+   a scan line sweeps the page under review, and icons float. All of it holds still for reduced motion. */
+@utility scene-type {
+  animation: scene-type 1.6s steps(12) infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility scene-pop {
+  animation: scene-pop 2.4s ease-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility scene-cursor {
+  animation: scene-cursor 3.2s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+@utility scene-scan {
+  animation: scene-scan 1.8s ease-in-out infinite alternate;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    display: none;
+  }
+}
+@utility scene-float {
+  animation: scene-float 2s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes scene-type {
+  from {
+    max-width: 0;
+  }
+  to {
+    max-width: 100%;
+  }
+}
+@keyframes scene-pop {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.92);
+  }
+  25%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes scene-cursor {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  33% {
+    transform: translate(90px, 18px);
+  }
+  66% {
+    transform: translate(40px, 40px);
+  }
+}
+@keyframes scene-scan {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(72px);
+  }
+}
+@keyframes scene-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
