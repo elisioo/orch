@@ -205,7 +205,7 @@ Exit code is `0` for passed, `1` for not passed, `2` for a usage or setup error,
 
 Run `orch dashboard` in the repository you want to inspect. Open the printed loopback URL and press Ctrl+C in the terminal to stop the server. Use Refresh in the sidebar to pick up new calls.
 
-The sidebar switches between this repository and **All projects**, and between views: overview, chat, usage over time, agents, models, runs, configuration, a step-by-step **How to use orch** guide, and (for all projects) a per-project table. **Agents** shows what `orch doctor` prints: which agent CLIs are installed, the jobs each one does in this repository, and the model it gets for each job size. `orch dashboard --all` opens on all projects, and also works outside a repository.
+The sidebar switches between this repository and **All projects**, and between views: overview, chat, usage over time, agents, models, runs, configuration, a **Library** of design sites, a step-by-step **How to use orch** guide, and (for all projects) a per-project table. **Agents** shows what `orch doctor` prints: which agent CLIs are installed, the jobs each one does in this repository, and the model it gets for each job size. `orch dashboard --all` opens on all projects, and also works outside a repository.
 
 **Configuration** (only when the dashboard is started inside a repository) changes that repository's `orch.config.json`, and each change saves at once:
 - switches for the design pass after build, always verifying builds, and lean Claude
@@ -213,6 +213,8 @@ The sidebar switches between this repository and **All projects**, and between v
 - the model each agent gets for light, standard and heavy jobs; an empty field keeps the default, which the field shows (Claude's built-in choice, or the `model` in Codex's own `config.toml`)
 
 Other settings in the file are kept as they are. Only the dashboard page itself can save, so another site open in your browser cannot change them.
+
+**Library** keeps links to design sites in three folders. Open a folder to fan out its pages, or use the list under it; each link opens in a new tab. The links are in `dashboard/src/library.js`, and their pictures are in `dashboard/src/library-images/`; rebuild the dashboard after changing them.
 
 **Chat** starts orch runs from the browser instead of the terminal. Pick a project, a command (build, design, review or secure) and optionally a job size, type the task and press Enter: the dashboard runs `orch <command> "<task>"` in that project, exactly as the terminal would, and shows each round, check and review as it happens, then the final report. Stop ends the run. Each chat is saved in `~/.orch/chats/`, and a later prompt in the same chat starts the next run in the same project. Only projects orch has already run in, the repository the dashboard was started in, and folders added with **Choose a folder…** in the project menu can be chosen. That item opens your system's folder dialog (from the orch server, since a web page cannot read a folder's path); the chosen folder must be inside a git repository, and is remembered in `~/.orch/projects.json`. Only one run per project goes at a time, since two runs would edit the same files. Like settings, only the dashboard page can start or stop a run.
 
@@ -240,7 +242,7 @@ npm install --prefix dashboard
 npm run build --prefix dashboard
 ```
 
-The frontend uses [coss ui](https://coss.com/ui) components and the [shadcn/ui sidebar](https://ui.shadcn.com/docs/components/sidebar), committed under `dashboard/src/components/ui/`, and bundles React, Base UI, Radix (for the sidebar) and Tailwind CSS v4 into `dashboard/dist/`. The build compiles those sources as they are; `npm run components --prefix dashboard` re-fetches them from the coss registry when you choose to update. Viewing the dashboard requires only Node and the built files.
+The frontend uses [coss ui](https://coss.com/ui) components and the [shadcn/ui sidebar](https://ui.shadcn.com/docs/components/sidebar), plus a cut-down [folder component](https://21st.dev/@kedhareswer/components/glass-folder-cards) from 21st.dev, committed under `dashboard/src/components/ui/`, and bundles React, Base UI, Radix (for the sidebar) and Tailwind CSS v4 into `dashboard/dist/`. The build compiles those sources as they are; `npm run components --prefix dashboard` re-fetches them from the coss registry when you choose to update. Viewing the dashboard requires only Node and the built files.
 
 Measured savings, and how to measure them yourself, are at the top of this file under "Does it save tokens?". Use `--files` to name the relevant files when you know them; savings are smaller when orch guesses the wrong ones.
 

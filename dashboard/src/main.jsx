@@ -24,6 +24,7 @@ import {
   FolderGit2,
   History,
   LayoutDashboard,
+  Library,
   MessagesSquare,
   Database,
   FlaskConical,
@@ -86,6 +87,7 @@ import {
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs";
 import { ChatView } from "./chat.jsx";
 import { DocsView } from "./docs.jsx";
+import { LibraryView } from "./library.jsx";
 import { SavingsChartCard } from "./savings-chart.jsx";
 import "./style.css";
 
@@ -1931,6 +1933,7 @@ const VIEWS = [
   { id: "runs", label: "Runs", icon: History },
   { id: "projects", label: "Projects", icon: FolderGit2, allOnly: true },
   { id: "config", label: "Configuration", icon: Settings2, repoOnly: true },
+  { id: "library", label: "Library", icon: Library },
   { id: "docs", label: "How to use orch", icon: BookOpen },
 ];
 
@@ -2159,6 +2162,7 @@ function App() {
   function renderView() {
     if (activeView === "config") return <ConfigView repo={info?.repo} setup={info?.setup} onSetup={onSetup} />;
     if (activeView === "chat") return <ChatView repo={info?.repo} />;
+    if (activeView === "library") return <LibraryView theme={theme} />;
     if (activeView === "docs") return <DocsView />;
     if (activeView === "agents")
       return (

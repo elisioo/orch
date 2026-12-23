@@ -1,0 +1,285 @@
+.gf-root {
+  --gf-px: 0;
+  --gf-py: 0;
+  --gf-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --gf-spring: cubic-bezier(0.34, 1.36, 0.5, 1);
+  --gf-hinge: 0deg;
+  --gf-lift: -52px;
+  --gf-spread: 0px;
+  --gf-fan: 0deg;
+  --gf-stack: 14px;
+  --gf-ink: #141416;
+  --gf-ink-soft: rgba(20, 20, 22, 0.68);
+  position: relative;
+  flex: none;
+  isolation: isolate;
+  -webkit-tap-highlight-color: transparent;
+}
+.gf-root[data-tone="dark"] {
+  --gf-ink: #f5f5f7;
+  --gf-ink-soft: rgba(245, 245, 247, 0.68);
+}
+.gf-root:hover,
+.gf-root:focus-within {
+  --gf-hinge: -11deg;
+  --gf-lift: -66px;
+  --gf-spread: 8px;
+  --gf-fan: 1.4deg;
+}
+.gf-root[data-open] {
+  --gf-hinge: -24deg;
+  --gf-lift: -96px;
+  --gf-spread: 24px;
+  --gf-fan: 3deg;
+  --gf-stack: 38px;
+}
+
+.gf-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 340px;
+  height: 272px;
+  transform-origin: 0 0;
+}
+.gf-tilt {
+  position: absolute;
+  inset: 0;
+  transform: perspective(1400px) rotateX(calc(var(--gf-py) * -3deg)) rotateY(calc(var(--gf-px) * 4deg));
+  transition: transform 0.9s var(--gf-ease);
+}
+.gf-shadow {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: -6px;
+  height: 60px;
+  border-radius: 40px;
+  background: rgba(16, 18, 24, 0.34);
+  filter: blur(22px);
+  transform: translateX(calc(var(--gf-px) * -8px));
+  transition: transform 0.9s var(--gf-ease), opacity 0.9s var(--gf-ease);
+}
+.gf-root[data-tone="dark"] .gf-shadow {
+  background: rgba(0, 0, 0, 0.62);
+}
+
+.gf-back {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--primary) 22%, #f3f3f4), color-mix(in oklab, var(--primary) 34%, #e3e3e6));
+}
+.gf-root[data-tone="dark"] .gf-back {
+  background: linear-gradient(180deg, color-mix(in oklab, var(--primary) 30%, #2a2a2e), color-mix(in oklab, var(--primary) 10%, #121214));
+}
+.gf-back,
+.gf-back-rim {
+  transition: translate 1s var(--gf-ease), opacity 0.9s var(--gf-ease);
+}
+.gf-rim {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 340px;
+  max-width: none;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+}
+.gf-back-rim {
+  height: 272px;
+}
+.gf-back-rim path {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1;
+}
+.gf-root[data-tone="dark"] .gf-back-rim path {
+  stroke: rgba(255, 255, 255, 0.16);
+}
+
+/* Files: a header strip with the logo and name, then the site's picture. */
+.gf-files {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  /* nothing hangs out of the bottom of the pocket, however tall the stack */
+  clip-path: inset(-400px -400px 10px -400px);
+}
+.gf-sheet-slot {
+  display: contents;
+}
+.gf-sheet {
+  position: absolute;
+  left: 34px;
+  top: 96px;
+  width: 272px;
+  height: 184px;
+  border-radius: 14px;
+  overflow: hidden;
+  pointer-events: auto;
+  color: #18181b;
+  background: #ffffff;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 10px 26px -8px rgba(10, 12, 20, 0.28);
+  transform-origin: 50% 100%;
+  transform:
+    translate(calc(var(--gf-slot) * var(--gf-spread)), calc(var(--gf-lift) + var(--gf-depth) * var(--gf-stack) * -1))
+    rotate(calc(var(--gf-slot) * var(--gf-fan)));
+  transition:
+    transform 0.75s var(--gf-spring),
+    box-shadow 0.4s var(--gf-ease),
+    translate 0.9s var(--gf-ease),
+    opacity 0.9s var(--gf-ease);
+}
+.gf-root[data-tone="dark"] .gf-sheet {
+  color: #fafafa;
+  background: #232327;
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 12px 28px -8px rgba(0, 0, 0, 0.7);
+}
+.gf-root[data-open] .gf-sheet:hover,
+.gf-root[data-open] .gf-sheet:focus-visible {
+  transform:
+    translate(calc(var(--gf-slot) * var(--gf-spread)), calc(var(--gf-lift) + var(--gf-depth) * var(--gf-stack) * -1 - 14px))
+    rotate(calc(var(--gf-slot) * var(--gf-fan) * 0.6));
+  transition-delay: 0s;
+}
+.gf-sheet:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+.gf-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 41px;
+  padding: 0 12px;
+}
+.gf-sheet-logo {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+  background: #ffffff;
+}
+.gf-sheet-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 560;
+}
+.gf-sheet-image {
+  display: block;
+  width: 272px;
+  height: 143px;
+  max-width: none;
+  object-fit: cover;
+}
+
+/* The frosted front panel, hinged on its bottom edge. */
+.gf-front {
+  position: absolute;
+  left: 0;
+  top: 74px;
+  width: 340px;
+  height: 198px;
+  z-index: 10;
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  transform-origin: 50% 100%;
+  transform: perspective(760px) rotateX(var(--gf-hinge));
+  transition: transform 0.8s var(--gf-spring), translate 1s var(--gf-ease), opacity 1s var(--gf-ease);
+}
+.gf-tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.5) 42%, rgba(252, 252, 252, 0.93) 100%);
+}
+.gf-root[data-tone="dark"] .gf-tint {
+  background: linear-gradient(180deg, rgba(18, 18, 20, 0.18) 0%, rgba(14, 14, 16, 0.62) 46%, rgba(8, 8, 10, 0.94) 100%);
+}
+.gf-spec {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(260px 200px at calc(50% + var(--gf-px) * 46%) calc(30% + var(--gf-py) * 40%), rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 70%);
+  mix-blend-mode: soft-light;
+  opacity: 0.9;
+  pointer-events: none;
+}
+.gf-root[data-tone="dark"] .gf-spec {
+  mix-blend-mode: screen;
+  opacity: 0.16;
+}
+.gf-front-rim {
+  height: 198px;
+}
+.gf-front-rim path {
+  stroke-width: 2.4;
+}
+.gf-root[data-tone="dark"] .gf-front-rim {
+  opacity: 0.55;
+}
+.gf-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: pointer;
+  outline: none;
+}
+.gf-front:has(.gf-hit:focus-visible) .gf-front-rim path {
+  stroke: var(--ring);
+  stroke-width: 8;
+}
+.gf-label {
+  position: absolute;
+  left: 28px;
+  bottom: 28px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+  color: var(--gf-ink);
+}
+.gf-title {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.012em;
+}
+.gf-meta {
+  font-size: 16px;
+  color: var(--gf-ink-soft);
+}
+
+/* Entrance: the folder assembles itself. */
+.gf-root:not([data-entered]) :is(.gf-back, .gf-back-rim) {
+  translate: 0 22px;
+  opacity: 0;
+}
+.gf-root:not([data-entered]) .gf-sheet {
+  translate: 0 -120px;
+  opacity: 0;
+}
+.gf-root:not([data-entered]) .gf-front {
+  translate: 0 46px;
+  opacity: 0;
+}
+.gf-root:not([data-entered]) .gf-shadow {
+  opacity: 0;
+}
+.gf-root[data-entered] .gf-sheet {
+  transition-delay: calc(var(--gf-depth) * 40ms), 0s, calc(0.18s + var(--gf-depth) * 90ms), calc(0.18s + var(--gf-depth) * 90ms);
+}
+.gf-root[data-entered] .gf-front {
+  transition-delay: 0s, 0.42s, 0.42s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gf-root * {
+    transition-delay: 0s !important;
+  }
+  .gf-tilt {
+    transform: none;
+  }
+}

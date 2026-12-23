@@ -81,6 +81,12 @@ test('loopback dashboard serves assets and empty data while keeping run files pr
   assert.equal(logo.status, 200);
   assert.equal(logo.headers.get('content-type'), 'image/png');
   assert.equal((await fetch(url + '/..%2Fsecret.png')).status, 404);
+  // The Library page's pictures are bundled into assets/.
+  await fs.mkdir(path.join(dir, 'assets'));
+  await fs.writeFile(path.join(dir, 'assets', 'bencho-cover-a1.webp'), 'webp');
+  const cover = await fetch(url + '/assets/bencho-cover-a1.webp');
+  assert.equal(cover.status, 200);
+  assert.equal(cover.headers.get('content-type'), 'image/webp');
 });
 
 const usageFile = (repo, calls, command = 'build') => JSON.stringify({

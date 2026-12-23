@@ -12,7 +12,7 @@ import { orchHome, readSharedUsage, readUsage } from '../usage.js';
 import { agentSetup } from './setup.js';
 
 const dist = fileURLToPath(new URL('../../dashboard/dist/', import.meta.url));
-const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png' };
+const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.webp': 'image/webp' };
 const MAX_BODY = 64 * 1024;
 
 async function readJson(req) {
@@ -108,7 +108,7 @@ export function dashboardServer({ root, home = orchHome(), scope = root ? 'repo'
         json(await usage(which));
       } else if (url.pathname === '/api/info') {
         json({ scope, repo: root ? { name: path.basename(root), path: root } : null, setup: setup(root), benchmark: latestBenchmark() });
-      } else if (url.pathname === '/' || /^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname) || /^\/[\w-]+\.png$/.test(url.pathname)) {
+      } else if (url.pathname === '/' || /^\/assets\/[\w.-]+\.(js|css|webp)$/.test(url.pathname) || /^\/[\w-]+\.png$/.test(url.pathname)) {
         const file = path.join(assets, url.pathname === '/' ? 'index.html' : url.pathname.slice(1));
         const body = await readFile(file);
         res.writeHead(200, { 'Content-Type': types[path.extname(file)] }).end(body);
